@@ -1,0 +1,1 @@
+-- Initial draft content is inserted by 202611270004_initial_content.sql in every environment.

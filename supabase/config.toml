@@ -1,0 +1,13 @@
+project_id = "revita-ai"
+[auth]
+site_url = "http://127.0.0.1:5173"
+additional_redirect_urls = ["http://127.0.0.1:5173/auth/callback", "http://127.0.0.1:5173/reset"]
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+[functions.checkout]
+verify_jwt = false
+[functions.media]
+verify_jwt = false
+[functions.payment-webhook]
+verify_jwt = false
