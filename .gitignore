@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.npm-cache/
+.env*
+!.env.example
+course-content-local/
+playwright-report/
+test-results/
+supabase/.temp/
+*.mp4
+*.mov
+*.mkv
+*.rvt
+*.zip
+/revita-course-materials/
