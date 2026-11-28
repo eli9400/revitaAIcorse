@@ -56,3 +56,54 @@ test("signatures cover exact bytes, timestamp and nonce", async () => {
     ),
   ).toBe(false);
 });
+
+test("historical Apps Script dry run reads a bounded window without labels or posting", async () => {
+  const query: string[] = [];
+  const context = createContext({
+    console: { log: () => undefined },
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => true,
+        releaseLock: () => undefined,
+      }),
+    },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (name: string) =>
+          ({
+            RIVHIT_START_AT: "2026-11-23T00:00:00+02:00",
+            RIVHIT_DRY_RUN_END_AT: "2026-11-24T00:00:00+02:00",
+            RIVHIT_MODE: "dry-run",
+          })[name],
+      }),
+    },
+    Gmail: {
+      Users: {
+        Messages: {
+          list: (_user: string, request: { q: string }) => {
+            query.push(request.q);
+            return { messages: [{ id: "synthetic" }] };
+          },
+          get: () => ({
+            internalDate: Date.parse("2026-11-24T00:00:00+02:00"),
+            payload: { headers: [] },
+          }),
+        },
+      },
+    },
+  });
+  for (const f of ["Config", "Code", "Mime"]) {
+    runInContext(
+      await readFile("integrations/google-apps-script/" + f + ".gs", "utf8"),
+      context,
+    );
+  }
+  expect(runInContext("dryRun()", context)).toMatchObject({
+    error: 0,
+    exactSubject: 0,
+    pending: 0,
+  });
+  expect(query).toHaveLength(1);
+  expect(query[0]).toContain("before:");
+  expect(query[0]).not.toContain("-label:");
+});

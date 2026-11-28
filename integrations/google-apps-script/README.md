@@ -1,15 +1,30 @@
 # Google Apps Script עבור Revita AI
 
-יש להתקין תחת חשבון בעלת הקורס, שמקבל הודעות מקוריות מריווחית. עם clasp, אפשר להעלות את הקבצים לפרויקט Apps Script בבעלות החשבון. בהתקנה ידנית פותחים פרויקט עצמאי ב־[Apps Script](https://script.google.com), מעתיקים את קובצי `.gs` ואת `appsscript.json`, ובודקים ששירות Gmail המתקדם מופעל. באפליקציה המקושרת לפרויקט Google Cloud רגיל יש להפעיל גם את Gmail API בפרויקט המקושר. [מדריך clasp](https://developers.google.com/apps-script/guides/clasp)
+הפרויקט הקיים נקרא **RevitaAI Payment Automation** ונמצא בחשבון בעלת הקורס, המקבל הודעות מקוריות מריווחית. בעת חיבור clasp, השתמשו ב־Script ID של הפרויקט הקיים בתוך `.clasp.json` המקומי. בדקו את התוכן המרוחק לפני `clasp push`. ברשימת הקבצים של clasp צריכים להופיע המניפסט ושבעת קובצי `.gs`. [מדריך clasp](https://developers.google.com/apps-script/guides/clasp)
 
 ## הרשאות
 
-- `gmail.modify` נדרשת לקריאת כותרות וגוף הודעות באמצעות Gmail API ולהוספת תוויות. הקוד מסנן הודעות הקשורות לקורס ומשתמש בשדות העסקה המוגדרים. [הרשאות Gmail API](https://developers.google.com/workspace/gmail/api/auth/scopes)
-- `script.external_request` מאפשרת לשלוח נתוני עסקה מצומצמים לפונקציית Supabase הקבועה.
-- `script.scriptapp` מאפשרת יצירה והסרה של הטריגר.
+- `gmail.modify` מאפשרת לקרוא כותרות וגוף הודעות דרך שירות Gmail המתקדם ולתייג הודעות לאחר הפעלה. הרצת Dry Run משתמשת בקריאה בלבד. [הרשאות Gmail API](https://developers.google.com/workspace/gmail/api/auth/scopes)
+- `script.external_request` מאפשרת לשלוח בקשת חיבור חתומה ל־Supabase, ובעתיד מאפשרת להעביר פרטי עסקאות מאושרות.
+- `script.scriptapp` מאפשרת לנהל את הטריגר כשיאושר.
 
-## הגדרה ראשונה
+המניפסט כולל את שירות Gmail המתקדם. אפשר לוודא ב־**Services** שבעורך שמופיע Gmail API. אם הפרויקט משויך לפרויקט Google Cloud רגיל, יש להפעיל את Gmail API גם שם.
 
-ב־Script Properties הגדירו `RIVHIT_EMAIL_WEBHOOK_URL` לכתובת הפונקציה, `RIVHIT_EMAIL_WEBHOOK_SECRET` לסוד hex באורך 64 תווים שתואם לסוד ב־Edge, `RIVHIT_START_AT` למועד ISO מפורש עם אזור זמן, ו־`RIVHIT_MODE=dry-run`. השתמשו ב־32 בתים אקראיים ממחולל קריפטוגרפי. הזינו את הסוד ישירות בשני השירותים. אל תדביקו אותו בקוד, בהודעות או בפקודה שנשמרת בהיסטוריה.
+## הגדרות בדיקת 23 בנובמבר 2026
 
-הריצו `runSyntheticTests`, אחר כך `testSupabaseConnection` ו־`dryRun`. Dry Run מדווח ספירות בלבד. בדקו שם התאמה להודעת המקור, כולל SPF, DKIM, DMARC, תיאור, מסוף וסוג עסקה. כאשר בדיקת המקור אינה מספיקה, נהלו עסקאות ידנית. אחרי אישור נפרד להפעלה, התקינו טריגר דרך `installTrigger`. להסרה הריצו `removeTrigger`.
+בעורך הפרויקט, תחת **Project Settings → Script Properties**, הגדירו את הערכים הבאים:
+
+| שם | ערך |
+| --- | --- |
+| `RIVHIT_EMAIL_WEBHOOK_URL` | `https://ucpnnkfpggdfuhiehzbl.supabase.co/functions/v1/rivhit-email-payment` |
+| `RIVHIT_MODE` | `dry-run` |
+| `RIVHIT_START_AT` | `2026-11-23T00:00:00+02:00` |
+| `RIVHIT_DRY_RUN_END_AT` | `2026-11-24T00:00:00+02:00` |
+
+ב־Supabase תחת **Edge Functions → Secrets**, ודאו ש־`RIVHIT_PROCESSING_MODE` הוא `dry-run`. לצורך בדיקת חיבור, צרו 32 בתים אקראיים בקידוד hex באמצעות מחולל קריפטוגרפי והזינו את אותו הערך בשם `RIVHIT_EMAIL_WEBHOOK_SECRET` ב־Script Properties וב־Secrets של Supabase. הזינו אותו ישירות בשני המסכים, ושמרו אותו מחוץ לקוד, לצ׳אט ולהיסטוריית הפקודות.
+
+## הרצה
+
+הריצו בעורך, לפי הסדר, `runSyntheticTests`,‏ `testSupabaseConnection` ו־`dryRun`. אם Google מבקשת הרשאות בהרצה ראשונה, אשרו בחשבון בעלת הקורס. בעורך אפשר להריץ את הפונקציות בלי ליצור API executable או טריגר. אם בדיקת החיבור ממתינה לסנכרון הסוד, עדיין אפשר להריץ את `dryRun` בנפרד. [הרצת Apps Script דרך API](https://developers.google.com/apps-script/api/how-tos/execute)
+
+Dry Run קורא רק הודעות בטווח שהוגדר ומציג ספירות. `exactSubject` מציג התאמה לנושא, `authenticatedSource` מציג את מספר ההודעות שעברו בדיקת מקור וכותרות, ו־`validPaymentDetails` מציג התאמה לפרטי העסקה. `pending` סופר את ההודעות שעברו את שתי הבדיקות ונמצאו תקינות. הרצה זו אינה שולחת עסקאות לשרת ואינה משנה הודעות או תוויות. לאחר בדיקת הודעת המקור נדרש אישור נפרד לפני התקנת טריגר והפעלת עיבוד מסחרי.
