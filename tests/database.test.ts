@@ -260,3 +260,94 @@ test("Rivhit is replay-safe, waits for verified accounts, and revokes on refund"
   ).toHaveLength(0);
   await pg.exec("reset role");
 });
+
+test("provider-confirmed manual receipt stays locked until explicit admin approval", async () => {
+  const learner = "30000000-0000-4000-8000-000000000004";
+  const email = "manual-review@example.test";
+  const params = [email, "9901", "2363256", "2026-11-23T10:30", 5000];
+  const stageSql =
+    "select public.stage_rivhit_manual_receipt($1,$2,$3,$4,$5) as id";
+  await pg.exec("reset role");
+  await pg.query("insert into auth.users(id,email) values($1,$2)", [
+    learner,
+    email,
+  ]);
+  await user(learner);
+  await expect(pg.query(stageSql, params)).rejects.toThrow("Access denied");
+  await user(other);
+  await expect(pg.query(stageSql, params)).rejects.toThrow(
+    "unverified account",
+  );
+  await pg.exec("reset role");
+  await pg.query("update auth.users set email_confirmed_at=now() where id=$1", [
+    learner,
+  ]);
+  await pg.query("update public.courses set price_agorot=5000 where id=$1", [
+    course,
+  ]);
+  await user(learner);
+  const order = (
+    await pg.query<{ id: string }>(
+      "select public.open_rivhit_order($1) as id",
+      [course],
+    )
+  ).rows[0].id;
+  await user(other);
+  await expect(
+    pg.query(stageSql, [...params.slice(0, 4), 4999]),
+  ).rejects.toThrow();
+  await expect(
+    pg.query(stageSql, [...params.slice(0, 2), "9999", ...params.slice(3)]),
+  ).rejects.toThrow();
+  const receipt = (await pg.query<{ id: string }>(stageSql, params)).rows[0].id;
+  await expect(pg.query(stageSql, params)).rejects.toThrow("unique constraint");
+  const approve = (target: string | null) =>
+    pg.query("select public.review_rivhit_receipt($1,'approve',$2)", [
+      receipt,
+      target,
+    ]);
+  await expect(approve("admin@example.test")).rejects.toThrow("immutable");
+  await user(learner);
+  await expect(approve(null)).rejects.toThrow("Access denied");
+  expect(
+    (await pg.query("select public.claim_rivhit_receipts() as matched")).rows,
+  ).toEqual([{ matched: 0 }]);
+  expect(
+    (await pg.query("select id from public.lesson_resources")).rows,
+  ).toHaveLength(0);
+  await pg.exec("reset role");
+  await pg.query("update auth.users set email_confirmed_at=null where id=$1", [
+    learner,
+  ]);
+  await user(other);
+  await expect(approve(null)).rejects.toThrow("Verified account required");
+  await pg.exec("reset role");
+  await pg.query("update auth.users set email_confirmed_at=now() where id=$1", [
+    learner,
+  ]);
+  await user(other);
+  await approve(null);
+  await expect(approve(null)).rejects.toThrow("Invalid operation");
+  const audit = (
+    await pg.query(
+      "select action from public.audit_logs where target_id=$1 order by action",
+      [receipt],
+    )
+  ).rows;
+  expect(audit).toEqual([
+    { action: "rivhit.approve" },
+    { action: "rivhit.stage_manual" },
+  ]);
+  await user(learner);
+  expect(
+    (
+      await pg.query("select id,status from public.purchases where id=$1", [
+        order,
+      ])
+    ).rows,
+  ).toEqual([{ id: order, status: "paid" }]);
+  expect(
+    (await pg.query("select id from public.lesson_resources")).rows,
+  ).toEqual([{ id: resource }]);
+  await pg.exec("reset role");
+});

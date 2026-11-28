@@ -17,7 +17,7 @@ export default function RivhitReceipts() {
       const result = await db!
         .from("rivhit_receipts")
         .select(
-          "id,customer_email,voucher_number,terminal_number,amount_agorot,currency,transaction_timestamp,created_at,status,verification_status,user_id,purchase_id",
+          "id,source,customer_email,voucher_number,terminal_number,amount_agorot,currency,transaction_timestamp,created_at,status,verification_status,user_id,purchase_id",
         )
         .order("created_at", { ascending: false })
         .limit(100);
@@ -50,6 +50,31 @@ export default function RivhitReceipts() {
     onError: () =>
       toast.error("הפעולה נכשלה. בדקו את פרטי האישור ואת אימות החשבון."),
   });
+  const stage = useMutation({
+    mutationFn: async (form: FormData) => {
+      const result = await db!.rpc("stage_rivhit_manual_receipt", {
+        buyer_email: String(form.get("buyer_email") ?? ""),
+        provider_voucher: String(form.get("provider_voucher") ?? ""),
+        provider_terminal: String(form.get("provider_terminal") ?? ""),
+        provider_local_time: String(form.get("provider_local_time") ?? ""),
+        provider_amount_agorot: Math.round(
+          Number(form.get("provider_amount")) * 100,
+        ),
+      });
+      if (result.error) throw result.error;
+    },
+    onSuccess: () => {
+      void query.invalidateQueries({ queryKey: ["rivhit-receipts"] });
+      toast.success("השובר נשמר לבדיקה ידנית. הגישה עדיין סגורה.");
+    },
+    onError: (error) => {
+      toast.error(
+        error && "code" in error && error.code === "23505"
+          ? "השובר כבר קיים למסוף ולתאריך האלה. בדקו את הרשומה הקיימת."
+          : "לא ניתן לשמור את השובר. בדקו את הסכום, המסוף ואת כתובת החשבון המאומתת.",
+      );
+    },
+  });
   const rows = q.data ?? [];
   const date = (value: string) =>
     new Date(value).toLocaleString("he-IL", { timeZone: "Asia/Jerusalem" });
@@ -57,6 +82,73 @@ export default function RivhitReceipts() {
   return (
     <div className="panel stack">
       <h2>אישורי תשלום מריווחית</h2>
+      <details>
+        <summary>רישום שובר שבדקתם אצל הספק</summary>
+        <p>
+          הזינו את פרטי החיוב שהושלם, כפי שהם מופיעים בדוח iCredit. השלב הזה
+          יוצר רשומה לבדיקה בלבד.
+        </p>
+        <form
+          className="fields"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            stage.mutate(new FormData(form), { onSuccess: () => form.reset() });
+          }}
+        >
+          <label>
+            דוא״ל הרוכש המאומת באתר
+            <input
+              name="buyer_email"
+              type="email"
+              required
+              maxLength={254}
+              dir="ltr"
+            />
+          </label>
+          <label>
+            מספר שובר
+            <input
+              name="provider_voucher"
+              inputMode="numeric"
+              pattern="[0-9]{1,24}"
+              required
+              dir="ltr"
+            />
+          </label>
+          <label>
+            מספר מסוף
+            <input
+              name="provider_terminal"
+              inputMode="numeric"
+              pattern="[0-9]{1,20}"
+              required
+              dir="ltr"
+            />
+          </label>
+          <label>
+            תאריך ושעת העסקה בישראל
+            <input name="provider_local_time" type="datetime-local" required />
+          </label>
+          <label>
+            סכום החיוב בשקלים
+            <input
+              name="provider_amount"
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+            />
+          </label>
+          <label>
+            <input type="checkbox" required /> בדקתי בדוח הספק שהחיוב הושלם
+            ושהוא בתוקף
+          </label>
+          <button className="button ghost" disabled={stage.isPending}>
+            שמירה לבדיקה ידנית
+          </button>
+        </form>
+      </details>
       <p>
         {rows.length
           ? "זמן קליטת האישור האחרון · " + date(rows[0].created_at)
@@ -93,7 +185,10 @@ export default function RivhitReceipts() {
                       : row.amount_agorot / 100 + " " + row.currency}
                   </td>
                   <td>{date(row.transaction_timestamp)}</td>
-                  <td>{labels[row.status]}</td>
+                  <td>
+                    {labels[row.status]}
+                    {row.source === "manual-provider" && " · שובר מדוח הספק"}
+                  </td>
                   <td>
                     {row.status === "matched"
                       ? "שויכה רכישה"
@@ -123,15 +218,17 @@ export default function RivhitReceipts() {
                             });
                         }}
                       >
-                        <label>
-                          חשבון חלופי מאומת לפי הצורך
-                          <input
-                            type="email"
-                            name="target_email"
-                            placeholder={row.customer_email}
-                            dir="ltr"
-                          />
-                        </label>
+                        {row.source !== "manual-provider" && (
+                          <label>
+                            חשבון חלופי מאומת לפי הצורך
+                            <input
+                              type="email"
+                              name="target_email"
+                              placeholder={row.customer_email}
+                              dir="ltr"
+                            />
+                          </label>
+                        )}
                         <button
                           className="button ghost"
                           disabled={action.isPending}
