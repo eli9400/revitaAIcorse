@@ -79,8 +79,14 @@ export default function Auth({ mode }: { mode: string }) {
       setMessage("הפעולה לא הצליחה. בדקו את הפרטים או נסו שוב מאוחר יותר.");
       return;
     }
-    if (mode === "register" || mode === "forgot")
-      setMessage("אם ניתן להמשיך, תישלח אליכם הודעה עם קישור לדואר האלקטרוני.");
+    if (mode === "register")
+      setMessage(
+        "אם נדרש אימות, נשלח אליכם קישור למייל. אם כבר יש לכם חשבון, אפשר לעבור למסך ההתחברות.",
+      );
+    if (mode === "forgot")
+      setMessage(
+        "אם יש חשבון המשויך לכתובת שהזנתם, יישלח אליכם קישור לאיפוס הסיסמה.",
+      );
     if (mode === "reset") navigate("/dashboard", { replace: true });
   });
   async function google() {
