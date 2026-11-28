@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Button } from "../ui/Button";
-import { Box, Menu, X } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Box, LogOut, Menu, UserRound, X } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { getLanding, defaults, courseId, demo } from "../../services/data";
 import { useAuth } from "../../providers/auth";
@@ -40,7 +41,21 @@ export function Brand({
 }
 export function Header() {
   const [open, setOpen] = useState(false);
-  const { user } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+  const { user, ready, signOut } = useAuth();
+  const navigate = useNavigate();
+  async function leaveAccount() {
+    setSigningOut(true);
+    try {
+      await signOut();
+      setOpen(false);
+      navigate("/login", { replace: true });
+    } catch {
+      toast.error("ההתנתקות נכשלה. אפשר לנסות שוב.");
+    } finally {
+      setSigningOut(false);
+    }
+  }
   const { data } = useQuery({ queryKey: ["landing"], queryFn: getLanding });
   return (
     <header className="site-header">
@@ -65,12 +80,14 @@ export function Header() {
               {label}
             </a>
           ))}
-          <Link
-            onClick={() => setOpen(false)}
-            to={user ? "/dashboard" : "/login"}
-          >
-            {user ? "אזור הלמידה" : "התחברות"}
-          </Link>
+          {ready && (
+            <Link
+              onClick={() => setOpen(false)}
+              to={user ? "/dashboard" : "/login"}
+            >
+              {user ? "אזור הלמידה" : "התחברות"}
+            </Link>
+          )}
           <a
             className="button primary small"
             href="/#pricing"
@@ -80,6 +97,26 @@ export function Header() {
           </a>
         </nav>
       </div>
+      {user && (
+        <div className="account-bar">
+          <div className="wrap account-inner">
+            <Link to="/profile" className="account-identity">
+              <UserRound size={17} aria-hidden="true" />
+              <span>מחובר לחשבון</span>
+              <bdi>{user.email}</bdi>
+            </Link>
+            <button
+              type="button"
+              className="account-signout"
+              onClick={() => void leaveAccount()}
+              disabled={signingOut}
+            >
+              <LogOut size={17} aria-hidden="true" />
+              {signingOut ? "מתנתק…" : "התנתקות"}
+            </button>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

@@ -673,3 +673,54 @@ th {
     transition-duration: 0.01ms !important;
   }
 }
+
+.account-bar {
+  border-block-start: 1px solid var(--border);
+}
+.account-inner,
+.account-identity,
+.account-signout {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.account-inner {
+  justify-content: space-between;
+  font-size: 0.875rem;
+}
+.account-identity {
+  min-width: 0;
+}
+.account-identity span {
+  white-space: nowrap;
+}
+.account-identity bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.account-identity svg,
+.account-signout svg {
+  flex-shrink: 0;
+}
+.account-signout {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding-inline: 0.4rem;
+  font-weight: 600;
+}
+.account-identity:hover,
+.account-signout:hover {
+  text-decoration: underline;
+}
+@media (max-width: 480px) {
+  .account-identity span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

@@ -68,3 +68,29 @@ test("demo admin can edit course settings", async ({ page }) => {
     page.getByRole("spinbutton", { name: "מחיר בשקלים" }),
   ).toHaveValue("120");
 });
+
+test("account is visible on mobile and can be switched without opening navigation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/login");
+  await page.getByRole("button", { name: "כניסה כתלמיד" }).click();
+  await page.goto("/");
+  await expect(
+    page.getByRole("link", { name: /student@example\.test/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "התנתקות", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(
+    page.getByRole("link", { name: /student@example\.test/ }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "כניסה כמנהל" }).click();
+  await expect(
+    page.getByRole("link", { name: /admin@example\.test/ }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});

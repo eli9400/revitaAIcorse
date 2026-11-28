@@ -88,7 +88,10 @@ export default function Auth({ mode }: { mode: string }) {
     sessionStorage.setItem("revita.return", target);
     const { error } = await db.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: window.location.origin + "/auth/callback" },
+      options: {
+        redirectTo: window.location.origin + "/auth/callback",
+        queryParams: { prompt: "select_account" },
+      },
     });
     if (error) setMessage("לא ניתן להתחבר באמצעות Google כרגע.");
   }
