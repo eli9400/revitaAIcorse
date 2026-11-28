@@ -30,11 +30,35 @@ function gmailAuthentic(headers, diagnostics = {}) {
  if (!diagnostics.googleIngress) return fail('AUTH_GOOGLE_INGRESS_MISSING');
  const next = lower.findIndex((h, i) => i > ingress && h.name === 'received');
  const boundary = lower.slice(ingress + 1, next < 0 ? lower.length : next);
+ const allAuth = lower.flatMap((h,i)=>h.name==='authentication-results'?[{index:i,google:/^mx\.google\.com\s*;/i.test(h.value)}]:[]);
+ const googleAuth = allAuth.filter(h=>h.google);
+ diagnostics.receivedCount = lower.filter(h=>h.name==='received').length;
+ diagnostics.authenticationResultsCount = allAuth.length;
+ diagnostics.googleAuthservFound = googleAuth.length > 0;
+ diagnostics.googleAuthservCount = googleAuth.length;
+ diagnostics.authenticationResultsPositions = allAuth.slice(0,20).map(h=>({
+  receivedBefore:lower.slice(0,h.index).filter(field=>field.name==='received').length,
+  relativeToGoogleIngress:h.index<ingress?'above':next>=0&&h.index>next?'belowNextReceived':'ingressBlock',
+  googleAuthserv:h.google
+ }));
  const auth = boundary.filter(h => h.name === 'authentication-results');
- diagnostics.trustedResults = auth.length === 1 &&
-  values('authentication-results').filter(v => /^mx\.google\.com\s*;/i.test(v)).length === 1 &&
-  /^mx\.google\.com\s*;/i.test(auth[0].value);
- if (!diagnostics.trustedResults) return fail('AUTH_RESULTS_UNTRUSTED');
+ diagnostics.trustedResults = auth.length === 1 && googleAuth.length === 1 && /^mx\.google\.com\s*;/i.test(auth[0].value);
+ if (googleAuth.length===1) {
+  const reported=lower[googleAuth[0].index].value.toLowerCase().split(';').slice(1).map(value=>value.trim());
+  diagnostics.reportedMethods=Object.fromEntries(['spf','dkim','dmarc'].map(method=>{
+   const statuses=reported.flatMap(clause=>{
+    const match=clause.match(new RegExp('^'+method+'=([a-z]+)(?:\\s|$)'));
+    return match?[['pass','fail','softfail','neutral','none','temperror','permerror','policy'].includes(match[1])?match[1]:'other']:[];
+   });
+   return [method,[...new Set(statuses)]];
+  }));
+ }
+ if (!diagnostics.trustedResults) {
+  diagnostics.rejectionReason = !allAuth.length?'NO_AUTH_RESULTS':!googleAuth.length?'GOOGLE_AUTHSERV_MISSING':
+   googleAuth.length>1?'DUPLICATE_GOOGLE_RESULTS':!auth.length?'NO_RESULTS_IN_INGRESS_BLOCK':
+   auth.length>1?'MULTIPLE_RESULTS_IN_INGRESS_BLOCK':'GOOGLE_RESULTS_OUTSIDE_INGRESS_BLOCK';
+  return fail('AUTH_RESULTS_UNTRUSTED');
+ }
  const clauses = auth[0].value.toLowerCase().split(';').slice(1).map(v => v.trim());
  const has = (method, key) => clauses.some(v => v.startsWith(method + '=pass ') &&
   new RegExp('(?:^|\\s)' + key + '=(?:[a-z0-9._%+\\-]*@)?rivhit\\.co\\.il(?=\\s|$)').test(v));

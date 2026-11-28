@@ -215,3 +215,101 @@ test("dry run diagnoses an empty header and MIME without echoing fixture data", 
   });
   expect(logs.join("\n")).not.toContain(privateMarker);
 });
+
+test("Gmail external MIME bodies are fetched selectively through nested multipart data", async () => {
+  const context = createContext({
+    Utilities: {
+      base64DecodeWebSafe: (v: string) => Buffer.from(v, "base64url"),
+      newBlob: (v: Buffer) => ({ getDataAsString: () => v.toString("utf8") }),
+    },
+    encoded: Buffer.from("synthetic text").toString("base64url"),
+  });
+  runInContext(
+    await readFile("integrations/google-apps-script/Mime.gs", "utf8"),
+    context,
+  );
+  const result = runInContext(
+    `
+    const calls=[], stats={};
+    const payload={mimeType:"multipart/mixed",parts:[
+      {mimeType:"multipart/alternative",parts:[{mimeType:"text/html",body:{attachmentId:"body",size:14}}]},
+      {mimeType:"application/pdf",body:{attachmentId:"pdf",size:50}},
+      {mimeType:"text/plain",filename:"named.txt",body:{attachmentId:"named",size:10}},
+      {mimeType:"text/plain",headers:[{name:"Content-Disposition",value:"attachment"}],body:{attachmentId:"explicit",size:10}},
+      {mimeType:"message/rfc822",parts:[{mimeType:"text/plain",body:{attachmentId:"forwarded",size:10}}]}
+    ]};
+    const body=messageBodies(payload,stats,id=>{calls.push(id);return {data:encoded};});
+    const failed={};
+    messageBodies(payload,failed,()=>{throw new Error("synthetic unavailable");});
+    const missing={};
+    messageBodies({mimeType:"text/plain",body:{size:10}},missing,()=>{throw new Error("unexpected fetch");});
+    const large={};
+    messageBodies({mimeType:"text/html",body:{size:300000,attachmentId:"large"}},large,id=>calls.push(id));
+    ({calls,stats,body,failed,missing,large})
+  `,
+    context,
+  );
+  expect(result.calls).toEqual(["body"]);
+  expect(result.body.html).toContain("synthetic text");
+  expect(result.stats).toMatchObject({
+    externalBodyParts: 1,
+    externalBodiesRead: 1,
+    htmlParts: 1,
+    skippedAttachments: 3,
+    complete: true,
+  });
+  expect(result.failed).toMatchObject({
+    externalBodyReadFailures: 1,
+    complete: false,
+  });
+  expect(result.missing).toMatchObject({
+    missingInlineData: 1,
+    complete: false,
+  });
+  expect(result.large).toMatchObject({ oversizedParts: 1, complete: false });
+});
+
+test("Gmail reports safe relative positions but rejects upstream and duplicate results", async () => {
+  const context = createContext({});
+  for (const file of ["Config", "Security"])
+    runInContext(
+      await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
+      context,
+    );
+  const results = runInContext(
+    `
+    const from={name:"From",value:RIVHIT.sender};
+    const ingress={name:"Received",value:"from relay.example.test by mx.google.com with ESMTPS id fixture"};
+    const upstream={name:"Received",value:"from sender.example.test by relay.example.test with SMTP"};
+    const auth={name:"Authentication-Results",value:"mx.google.com; spf=pass smtp.mailfrom=private-fixture@example.test; dkim=pass header.i=@rivhit.co.il; dmarc=fail header.from=rivhit.co.il"};
+    const verify=headers=>{const details={};return {verified:gmailAuthentic(headers,details),details};};
+    ({after:verify([from,ingress,upstream,auth]),above:verify([from,auth,ingress,upstream]),duplicate:verify([from,ingress,auth,upstream,auth]),inside:verify([from,ingress,auth,upstream])})
+  `,
+    context,
+  );
+  expect(results.after).toMatchObject({
+    verified: false,
+    details: {
+      authenticationResultsCount: 1,
+      googleAuthservFound: true,
+      rejectionReason: "NO_RESULTS_IN_INGRESS_BLOCK",
+      reportedMethods: { spf: ["pass"], dkim: ["pass"], dmarc: ["fail"] },
+      authenticationResultsPositions: [
+        { receivedBefore: 2, relativeToGoogleIngress: "belowNextReceived" },
+      ],
+    },
+  });
+  expect(
+    results.above.details.authenticationResultsPositions[0]
+      .relativeToGoogleIngress,
+  ).toBe("above");
+  expect(results.above.verified).toBe(false);
+  expect(results.duplicate.details.rejectionReason).toBe(
+    "DUPLICATE_GOOGLE_RESULTS",
+  );
+  expect(results.inside).toMatchObject({
+    verified: false,
+    details: { trustedResults: true, code: "AUTH_ALIGNMENT_FAILED" },
+  });
+  expect(JSON.stringify(results)).not.toContain("private-fixture");
+});

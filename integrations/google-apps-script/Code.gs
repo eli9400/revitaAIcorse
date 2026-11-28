@@ -46,7 +46,7 @@ function scanRivhit(forceDryRun){
      if(verified)counters.authenticatedSource++;
      report.stage="mime";
      report.mime={};
-     const bodies=messageBodies(meta.payload,report.mime);
+     const bodies=messageBodies(meta.payload,report.mime,id=>Gmail.Users.Messages.Attachments.get("me",record.id,id));
      const html=htmlText(bodies.html);
      const plain=bodies.plain;
      report.stage='product';
