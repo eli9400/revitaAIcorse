@@ -382,3 +382,122 @@ test("raw Gmail fallback decodes bounded multipart body without trusting raw aut
   expect(result.auth.rejectionReason).toBe("GOOGLE_PROVENANCE_AMBIGUOUS");
   expect(result.spoofed).toBe(false);
 });
+
+test("Gmail access diagnostics compare masked and unmasked requests without logging responses", async () => {
+  const privateValue = "synthetic-private";
+  const advanced: object[] = [];
+  const rest: URL[] = [];
+  const logs: string[] = [];
+  const scopeChecks: string[][] = [];
+  const context = createContext({
+    console: { log: (value: string) => logs.push(value) },
+    ScriptApp: {
+      AuthMode: { FULL: "full" },
+      AuthorizationStatus: { NOT_REQUIRED: "granted", REQUIRED: "required" },
+      getAuthorizationInfo: (_mode: string, scopes: string[]) => {
+        scopeChecks.push(scopes);
+        return { getAuthorizationStatus: () => "granted" };
+      },
+      getOAuthToken: () => privateValue,
+    },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (key: string) =>
+          key === "RIVHIT_START_AT" ? "2026-11-23T00:00:00+02:00" : null,
+      }),
+    },
+    Gmail: {
+      Users: {
+        Messages: {
+          list: () => ({ messages: [{ id: privateValue }] }),
+          get: (
+            _user: string,
+            _id: string,
+            options: { format: string; fields?: string },
+          ) => {
+            advanced.push(options);
+            if (options.format === "metadata")
+              return {
+                internalDate: Date.parse("2026-11-23T09:00:00+02:00"),
+                payload: {
+                  headers: [{ name: "Subject", value: "פרטי עסקה שבוצעה" }],
+                },
+              };
+            if (options.format === "raw") return { raw: privateValue };
+            return {
+              payload: {
+                parts: [
+                  { body: { data: privateValue } },
+                  { body: { attachmentId: privateValue } },
+                ],
+              },
+            };
+          },
+        },
+      },
+    },
+    UrlFetchApp: {
+      fetch: (url: string, opts: { headers: { Authorization: string } }) => {
+        const path = new URL(url);
+        rest.push(path);
+        expect(path.hostname).toBe("gmail.googleapis.com");
+        expect(opts.headers.Authorization).toBe("Bearer " + privateValue);
+        if (path.searchParams.get("format") === "raw")
+          return {
+            getResponseCode: () => 403,
+            getContentText: () => {
+              throw new Error(privateValue);
+            },
+          };
+        return {
+          getResponseCode: () => 200,
+          getContentText: () =>
+            JSON.stringify({ payload: { body: { data: privateValue } } }),
+        };
+      },
+    },
+  });
+  for (const file of ["Config", "GmailAccess"])
+    runInContext(
+      await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
+      context,
+    );
+  const report = runInContext("diagnoseGmailAccess()", context);
+  expect(scopeChecks).toEqual([
+    ["https://www.googleapis.com/auth/gmail.modify"],
+  ]);
+  expect(advanced.slice(1)).toEqual([
+    { format: "full" },
+    { format: "full", fields: "payload" },
+    { format: "raw" },
+    { format: "raw", fields: "raw" },
+  ]);
+  expect(rest.map((x) => x.searchParams.get("fields"))).toEqual([
+    null,
+    "payload",
+    null,
+    "raw",
+  ]);
+  expect(report).toMatchObject({
+    oauthCode: "GMAIL_MODIFY_GRANTED",
+    advanced: {
+      fullWithoutFields: {
+        success: true,
+        hasBodyData: true,
+        hasAttachmentId: true,
+        mimeParts: 3,
+      },
+      rawWithFields: {
+        success: true,
+        hasRaw: true,
+        rawLength: privateValue.length,
+      },
+    },
+    rest: {
+      fullWithFields: { success: true, hasBodyData: true },
+      rawWithoutFields: { success: false, code: "GMAIL_HTTP_403" },
+    },
+  });
+  expect(logs).toHaveLength(1);
+  expect(logs[0]).not.toContain(privateValue);
+});
