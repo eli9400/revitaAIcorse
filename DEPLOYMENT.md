@@ -2,7 +2,7 @@
 
 ## Supabase
 
-צרו פרויקטים נפרדים לייצור ולבדיקת סליקה. לאחר הזדהות CLI והרשאה לפרויקט מריצים `supabase link`, `supabase db push` ו־`supabase functions deploy`. ב־Auth הגדירו Site URL ואת כתובות `/auth/callback` ו־`/reset` של כל סביבה. השאירו אימות דואר פעיל. הגדירו שולח SMTP מתאים להפצה ובדקו את מכסותיו. עבור Google OAuth הגדירו ספק Google ב־Supabase ואת כתובת החזרה שמוצגת בלוח הבקרה של Supabase.
+פרויקט הייצור הקיים נמצא בפרנקפורט. לבדיקות שמבצעות כתיבה או יוצרות עסקאות, השתמשו בסביבה מקומית ובנתונים סינתטיים. לאחר הזדהות CLI והרשאה לפרויקט מריצים `supabase link`, `supabase db push` ו־`supabase functions deploy media rivhit-email-payment`. ב־Auth הגדירו Site URL ואת כתובות `/auth/callback` ו־`/reset` של כל סביבה. השאירו אימות דואר פעיל. הגדירו שולח SMTP מתאים להפצה ובדקו את מכסותיו. עבור Google OAuth הגדירו ספק Google ב־Supabase ואת כתובת החזרה שמוצגת בלוח הבקרה של Supabase.
 
 אחרי שהמנהל יוצר חשבון ומאמת דואר, העניקו הרשאה דרך SQL Editor לפי מזהה שאומת:
 
@@ -15,22 +15,9 @@ values ('<UUID של חשבון המנהל>', 'admin');
 
 חברו את הריפוזיטורי והענף `main`, הגדירו Node 24, פקודת בנייה `npm run build` ותיקיית יעד `dist`. הגדירו משתני סביבה לפי `.env.example` וסביבת ה־Supabase המתאימה. הפעילו HTTPS. הקובץ `_redirects` מוגדר לנתיבי React Router והבנייה מפיקה canonical, robots ו־sitemap כשיש `VITE_SITE_URL`. אין להפעיל אינדוקס של כתובת staging.
 
-## סליקה
+## סליקה ומדיה
 
-את הסודות הבאים מגדירים בצד Edge בלבד:
-
-| משתנה | ערך |
-| --- | --- |
-| APP_ORIGIN | מקור ה־HTTPS של האתר ללא לוכסן בסוף |
-| PUBLIC_SUPABASE_URL | מקור ה־HTTPS הציבורי של פרויקט Supabase |
-| APP_ENV | staging או production |
-| GROW_MODE | sandbox בפרויקט staging או live בפרויקט production |
-| GROW_USER_ID / GROW_PAGE_CODE | מזהי החשבון שהספק מנפיק |
-| GROW_WEBHOOK_SECRET | 32 בתים אקראיים בקידוד hex |
-| GROW_APPROVAL_PATH | שם שיטת האישור שאישר Grow לחשבון |
-| GROW_CHECKOUT_HOST | שם המארח המאושר של דף התשלום |
-
-יש לקבל מ־Grow חשבון בדיקה ודף תשלום שמאפשר את אמצעי התשלום המבוקשים, כולל Google Pay. יש לאמת זיהוי קבלת תשלום ושוברים, ביטול, כישלון והחזר בסביבת בדיקה. לפי Grow, ארנקים חיצוניים עלולים לחייב גם בסביבת הבדיקות, ולכן בדיקה שלהם דורשת אישור לתשלום אפשרי. האינטגרציה מטפלת בהחזר מלא כשהספק מחזיר אירוע תואם. טיפול חשבונאי והחזרים חלקיים מנוהלים אצל הספק. פרטי קשר, מסמכים משפטיים ומחיר נקבעים על ידי בעלת הקורס. עלויות סליקה נפרדות מעלויות אירוח ונקבעות מול Grow. [הנחיות הייצור](https://developers.grow.business/reference/live-environment) · [הנחיות הבדיקה](https://developers.grow.business/docs/grow-app-for-make)
+הייצור משתמש בקישור iCredit ובאישור עקיף דרך Gmail. פרסו במפורש את `media` ואת `rivhit-email-payment`, והגדירו `APP_ORIGIN` לכתובת האתר. התחילו במצב Dry Run לפי [PAYMENT_INTEGRATION.md](PAYMENT_INTEGRATION.md).
 
 ## מכסות ואחסון וידאו
 

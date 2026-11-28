@@ -55,7 +55,7 @@ export type Lesson = {
 };
 export const defaultCourse: Course = {
   id: courseId,
-  title: "בינה מלאכותית בעבודה אדריכלית עם Revit",
+  title: "בונים בית ברוויט עם AI",
   description:
     "שמונה שיעורים קצרים המחברים בין תכנון אדריכלי, מידול ועבודה עם כלי AI.",
   price_agorot: null,

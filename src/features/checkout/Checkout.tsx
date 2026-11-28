@@ -1,151 +1,182 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { db, demo, getLanding, money, courseId } from "../../services/data";
 import { grantDemo, demoEnrollment } from "../../services/learning";
 import { useAuth } from "../../providers/auth";
+const paymentUrl =
+  "https://icredit.rivhit.co.il/payment/PaymentFullPage.aspx?GroupId=b82dcbf6-b15e-4831-a928-2b01e0e74b11";
+const statuses: Record<string, string> = {
+  paid: "התשלום אושר. הקורס פתוח ללמידה.",
+  refunded: "ההזמנה סומנה כהחזר.",
+  failed: "התשלום נכשל.",
+  cancelled: "ההזמנה בוטלה.",
+  missing: "ההזמנה אינה זמינה.",
+};
 export default function Checkout() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const client = useQueryClient();
+  const query = useQueryClient();
   const [params] = useSearchParams();
-  const [waiting, setWaiting] = useState(false);
-  const [message, setMessage] = useState("");
   const order = params.get("order");
+  const [deadline, setDeadline] = useState(() => Date.now() + 120000);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const course = useQuery({ queryKey: ["landing"], queryFn: getLanding });
-  const payment = useQuery({
-    queryKey: ["order", user!.id, order],
-    enabled: !!order && !!db,
+  const q = useQuery({
+    queryKey: ["rivhit-order", user?.id, order],
+    enabled: !!db,
     refetchInterval: (q) =>
-      q.state.data === "pending" || q.state.data === undefined ? 2500 : false,
+      order && q.state.data?.status === "pending" && Date.now() < deadline
+        ? 5000
+        : false,
     queryFn: async () => {
-      const r = await db!
+      const claim = await db!.rpc("claim_rivhit_receipts");
+      if (claim.error) throw claim.error;
+      if (claim.data)
+        void query.invalidateQueries({ queryKey: ["learning", user!.id] });
+      const base = db!
         .from("purchases")
-        .select("status")
-        .eq("id", order!)
+        .select("id,status,price_agorot")
         .eq("user_id", user!.id)
-        .maybeSingle();
-      if (r.error) throw r.error;
-      const status = r.data?.status as string | undefined;
-      if (status === "paid") {
-        await client.invalidateQueries({ queryKey: ["learning", user!.id] });
-        navigate("/dashboard", { replace: true });
-      }
-      return status ?? "missing";
+        .eq("course_id", courseId);
+      const result = await (
+        order
+          ? base.eq("id", order)
+          : base
+              .in("status", ["pending", "paid"])
+              .order("created_at", { ascending: false })
+              .limit(1)
+      ).maybeSingle();
+      if (result.error) throw result.error;
+      return result.data;
     },
   });
-  async function purchase(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (waiting) return;
-    const form = new FormData(event.currentTarget);
+  async function open() {
     if (demo) {
       grantDemo(user!.id, courseId);
-      await client.invalidateQueries({ queryKey: ["learning", user!.id] });
+      await query.invalidateQueries({ queryKey: ["learning", user!.id] });
       navigate("/dashboard");
       return;
     }
-    if (!db) return;
-    setWaiting(true);
-    setMessage("");
+    if (!db || busy) return;
+    setBusy(true);
+    setError("");
     try {
-      const r = await db.functions.invoke("checkout", {
-        body: {
-          courseId,
-          name: form.get("name"),
-          phone: form.get("phone"),
-          accept: form.has("accept"),
-        },
-      });
-      if (r.error || !r.data?.url) throw Error();
-      window.location.assign(r.data.url);
+      const r = await db.rpc("open_rivhit_order", { target_course: courseId });
+      if (r.error || !r.data) throw Error();
+      setDeadline(Date.now() + 120000);
+      navigate("/checkout?order=" + r.data);
     } catch {
-      setMessage("פתיחת התשלום נכשלה או שהרכישה עדיין אינה זמינה.");
-      setWaiting(false);
+      setError("פתיחת ההזמנה נכשלה. אפשר לבדוק הזמנה קיימת או לנסות שוב.");
+    } finally {
+      setBusy(false);
     }
   }
-  const c = course.data?.course;
+  const current = q.data;
+  const pending = current?.status === "pending";
   return (
     <section className="wrap page narrow">
       <div className="panel stack">
         <h1>סיכום הזמנה</h1>
-        <h3>{c?.title}</h3>
-        {order ? (
-          <p role="status">
-            {payment.isError
-              ? "אימות ההזמנה נכשל."
-              : payment.data === "failed"
-                ? "התשלום נכשל."
-                : payment.data === "cancelled"
-                  ? "הרכישה בוטלה."
-                  : payment.data === "refunded"
-                    ? "בוצע החזר."
-                    : payment.data === "missing"
-                      ? "ההזמנה אינה זמינה."
-                      : "ממתינים לאישור תשלום מהספק…"}
-          </p>
-        ) : (
+        <h3>{course.data?.course.title}</h3>
+        <p>
+          {demo
+            ? "עסקת הדגמה מקומית · ללא חיוב"
+            : current
+              ? money(current.price_agorot)
+              : course.data?.course.price_agorot
+                ? money(course.data.course.price_agorot)
+                : "הרכישה עדיין אינה זמינה."}
+        </p>
+        {!demo && q.isError && (
+          <p role="alert">בדיקת מצב ההזמנה נכשלה. אפשר לנסות שוב.</p>
+        )}
+        {pending && (
           <>
-            {params.get("cancelled") && (
-              <p className="notice">
-                חזרתם מדף התשלום. מצב העסקה יתעדכן לאחר בדיקה מול הספק.
+            <div className="notice" role="status">
+              <strong>תודה! אנחנו ממתינים לאישור התשלום שלך.</strong>
+              <p>הגישה לקורס תיפתח לאחר קליטת אישור העסקה.</p>
+              <p>
+                השתמשת בכתובת דוא״ל אחרת בעת התשלום? ניתן לפנות אלינו לקבלת
+                סיוע.
               </p>
-            )}
+              {course.data?.settings.contact && (
+                <p>{course.data.settings.contact}</p>
+              )}
+            </div>
             <p>
-              {demo
-                ? "עסקת הדגמה מקומית · ללא חיוב"
-                : c?.published && c.price_agorot !== null
-                  ? money(c.price_agorot) + " · תשלום חד־פעמי"
-                  : "הרכישה תיפתח לאחר הגדרת מחיר ופרסום הקורס."}
+              בדף הסליקה יש להשתמש בכתובת שבה נרשמת לאתר{" "}
+              <bdi>{user?.email}</bdi>.
             </p>
             <p>
-              שמונה שיעורים ואזור למידה אישי.{" "}
-              <Link to="/legal/terms">תנאי שימוש</Link> ·{" "}
-              <Link to="/legal/cancellations">מדיניות ביטולים</Link>
+              פתיחת דף הסליקה אינה מחייבת אותך. אם כבר שילמת, אפשר לבדוק את המצב
+              בלי לשלם שוב.
             </p>
-            {demo && demoEnrollment(user!.id, courseId) ? (
-              <Link to="/dashboard" className="button primary">
-                מעבר ללמידה
-              </Link>
-            ) : (
-              (demo || (c?.published && c.price_agorot !== null)) && (
-                <form className="fields" onSubmit={(e) => void purchase(e)}>
-                  {!demo && (
-                    <>
-                      <label>
-                        שם מלא
-                        <input
-                          name="name"
-                          autoComplete="name"
-                          required
-                          maxLength={100}
-                        />
-                      </label>
-                      <label>
-                        טלפון נייד
-                        <input
-                          name="phone"
-                          autoComplete="tel-national"
-                          dir="ltr"
-                          type="tel"
-                          pattern="05[0-9]{8}"
-                          required
-                        />
-                      </label>
-                      <label>
-                        קראתי את תנאי השימוש ואת מדיניות הביטולים
-                        <input type="checkbox" name="accept" required />
-                      </label>
-                    </>
-                  )}
-                  <button className="button primary" disabled={waiting}>
-                    {demo ? "אישור עסקת הדגמה" : "לתשלום מאובטח"}
-                  </button>
-                </form>
-              )
-            )}
+            <div className="actions">
+              <a
+                className="button primary"
+                href={paymentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                פתיחת דף הסליקה בלשונית חדשה
+              </a>
+              <button
+                className="button ghost"
+                onClick={() => void q.refetch()}
+                disabled={q.isFetching}
+              >
+                בדיקת מצב הרכישה
+              </button>
+            </div>
+            <p>אפשר לחזור לעמוד מאוחר יותר כדי לבדוק את ההזמנה.</p>
           </>
         )}
-        {message && <p role="alert">{message}</p>}
+        {current && !pending && <p role="status">{statuses[current.status]}</p>}
+        {order && !current && !q.isPending && !q.isError && (
+          <p>{statuses.missing}</p>
+        )}
+        {(current?.status === "paid" ||
+          (demo && demoEnrollment(user!.id, courseId))) && (
+          <Link to="/dashboard" className="button primary">
+            מעבר ללמידה
+          </Link>
+        )}
+        {!current &&
+          !order &&
+          (!q.isPending || demo) &&
+          (demo ||
+            (course.data?.course.published &&
+              course.data.course.price_agorot === 5000)) && (
+            <form
+              className="fields"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void open();
+              }}
+            >
+              {!demo && (
+                <p>
+                  תשלום חד־פעמי · <Link to="/legal/terms">תנאי שימוש</Link> ·{" "}
+                  <Link to="/legal/cancellations">מדיניות ביטולים</Link>
+                </p>
+              )}
+              <button className="button primary" disabled={busy}>
+                {demo ? "אישור עסקת הדגמה" : "פתיחת הזמנה"}
+              </button>
+            </form>
+          )}
+        {!demo && !pending && (
+          <button
+            className="button ghost"
+            onClick={() => void q.refetch()}
+            disabled={q.isFetching}
+          >
+            בדיקת מצב הרכישה
+          </button>
+        )}
+        {error && <p role="alert">{error}</p>}
         <Link to="/">חזרה לאתר</Link>
       </div>
     </section>

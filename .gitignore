@@ -13,3 +13,7 @@ supabase/.temp/
 *.rvt
 *.zip
 /revita-course-materials/
+
+.clasp.json
+.clasprc.json
+supabase/.branches/

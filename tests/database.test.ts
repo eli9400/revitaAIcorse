@@ -16,7 +16,7 @@ beforeAll(async () => {
   await pg.exec(`
  create role anon;create role authenticated;create role service_role;
  create schema auth;create schema storage;
- create table auth.users(id uuid primary key,email text);
+ create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
  create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
  grant usage on schema auth,storage to anon,authenticated,service_role;
  create table storage.buckets(id text primary key,name text,public boolean,file_size_limit integer);
@@ -26,7 +26,7 @@ beforeAll(async () => {
   for (const file of (await readdir("supabase/migrations")).sort())
     await pg.exec(await readFile("supabase/migrations/" + file, "utf8"));
   await pg.query(
-    "insert into auth.users values($1,'buyer@example.test'),($2,'admin@example.test')",
+    "insert into auth.users(id,email) values($1,'buyer@example.test'),($2,'admin@example.test')",
     [buyer, other],
   );
   await pg.query(
@@ -172,5 +172,91 @@ test("admin can reorder lessons and audit a manual grant", async () => {
       )
     ).rows,
   ).toHaveLength(1);
+  await pg.exec("reset role");
+});
+
+test("Rivhit is replay-safe, waits for verified accounts, and revokes on refund", async () => {
+  const waiting = "30000000-0000-4000-8000-000000000003";
+  const fixture = {
+    source: "rivhit-gmail",
+    gmail_message_id: "100000001",
+    voucher_number: "501",
+    terminal_number: "2363256",
+    transaction_timestamp: new Date().toISOString(),
+    customer_email: "new@example.test",
+    product_name: "בונים בית ברוויט עם AI",
+    amount_agorot: 5000,
+    currency: "ILS",
+  };
+  const ingest = async (payload: object, nonce = crypto.randomUUID()) =>
+    (
+      await pg.query("select public.ingest_rivhit_receipt($1,$2) as status", [
+        nonce,
+        payload,
+      ])
+    ).rows;
+  const nonce = crypto.randomUUID();
+  expect(await ingest(fixture, nonce)).toEqual([{ status: "pending" }]);
+  expect(await ingest(fixture, nonce)).toEqual([{ status: "replay" }]);
+  expect(await ingest(fixture)).toEqual([{ status: "duplicate" }]);
+  expect(await ingest({ ...fixture, gmail_message_id: "100000002" })).toEqual([
+    { status: "duplicate" },
+  ]);
+  expect(
+    await ingest({
+      ...fixture,
+      gmail_message_id: "100000003",
+      voucher_number: "502",
+      amount_agorot: 4900,
+    }),
+  ).toEqual([{ status: "review" }]);
+  await pg.query(
+    "insert into auth.users(id,email) values($1,'new@example.test')",
+    [waiting],
+  );
+  await user(waiting);
+  await expect(
+    pg.query("select public.open_rivhit_order($1)", [course]),
+  ).rejects.toThrow();
+  expect(
+    (await pg.query("select public.claim_rivhit_receipts() as matched")).rows,
+  ).toEqual([{ matched: 0 }]);
+  expect(
+    (await pg.query("select id from public.rivhit_receipts")).rows,
+  ).toHaveLength(0);
+  await pg.exec("reset role");
+  await pg.query("update auth.users set email_confirmed_at=now() where id=$1", [
+    waiting,
+  ]);
+  await pg.query("update public.courses set price_agorot=5000 where id=$1", [
+    course,
+  ]);
+  await user(waiting);
+  const order = await pg.query("select public.open_rivhit_order($1) as id", [
+    course,
+  ]);
+  expect(
+    (await pg.query("select public.open_rivhit_order($1) as id", [course]))
+      .rows,
+  ).toEqual(order.rows);
+  expect(
+    (await pg.query("select public.claim_rivhit_receipts() as matched")).rows,
+  ).toEqual([{ matched: 1 }]);
+  expect(
+    (await pg.query("select id from public.lesson_resources")).rows,
+  ).toHaveLength(1);
+  await user(other);
+  const receipt = (
+    await pg.query<{ id: string }>(
+      "select id from public.rivhit_receipts where status='matched'",
+    )
+  ).rows[0].id;
+  await pg.query("select public.review_rivhit_receipt($1,'refund',null)", [
+    receipt,
+  ]);
+  await user(waiting);
+  expect(
+    (await pg.query("select id from public.lesson_resources")).rows,
+  ).toHaveLength(0);
   await pg.exec("reset role");
 });

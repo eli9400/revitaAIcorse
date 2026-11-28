@@ -48,6 +48,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       timer = setTimeout(async () => {
         const role = await client.rpc("is_admin");
+        if (account.email_confirmed_at)
+          void client.rpc("claim_rivhit_receipts").then((result) => {
+            if (result.data)
+              void query.invalidateQueries({
+                queryKey: ["learning", account.id],
+              });
+          });
         if (active && current === revision) {
           setUser({
             id: account.id,

@@ -1,3 +1,4 @@
+import RivhitReceipts from "./RivhitReceipts";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -730,6 +731,7 @@ export default function Admin() {
                 <div className="panel stack">
                   <h2>רכישות</h2>
                   {orderTable(orders)}
+                  <RivhitReceipts />
                 </div>
               )}
               {section === "settings" && (
