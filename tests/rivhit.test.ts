@@ -3,6 +3,53 @@ import { readFile } from "node:fs/promises";
 import { createContext, runInContext } from "node:vm";
 import { createHmac } from "node:crypto";
 import { validSignature } from "../supabase/functions/rivhit-email-payment/signature";
+
+test("production pilot writes and replays exactly the selected eligible message", async () => {
+  const calls: [boolean, string | undefined][] = [];
+  const context = createContext({
+    console: { log() {} },
+    settings: () => ({ enabled: false, dryRunEnd: 1 }),
+    scanRivhit: (
+      dry: boolean,
+      pilot: { messageId?: string; candidateId?: string; complete?: boolean },
+    ) => {
+      calls.push([dry, pilot.messageId]);
+      if (dry) {
+        pilot.candidateId = "synthetic";
+        pilot.complete = true;
+        return { exactSubject: 1, wouldApprove: 1, error: 0 };
+      }
+      return {
+        matched: calls.length === 2 ? 1 : 0,
+        pending: 0,
+        duplicate: calls.length === 3 ? 1 : 0,
+        error: 0,
+      };
+    },
+  });
+  runInContext(
+    await readFile("integrations/google-apps-script/Pilot.gs", "utf8"),
+    context,
+  );
+  expect(runInContext("runRivhitPilot()", context)).toMatchObject({
+    matched: 1,
+    repeatDuplicate: 1,
+  });
+  expect(calls).toEqual([
+    [true, undefined],
+    [false, "synthetic"],
+    [false, "synthetic"],
+  ]);
+  calls.length = 0;
+  runInContext(
+    "scanRivhit = () => ({exactSubject:2,wouldApprove:1,error:0});",
+    context,
+  );
+  expect(() => runInContext("runRivhitPilot()", context)).toThrow(
+    "exactly one",
+  );
+  expect(calls).toEqual([]);
+});
 test("Apps Script synthetic Gmail, parser and retry fixtures", async () => {
   const context = createContext({
     Utilities: {

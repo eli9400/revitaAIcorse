@@ -14,6 +14,8 @@ HMAC מאמת את הקריאה מהסקריפט. אימות הודעת דוא״
 
 ## תפעול
 
+להרצה שמוגבלת לעסקת הניסיון, לאימות הכפילות ולהוראות עצירה והפעלה מחדש ראו [הפעלת אוטומציית ריווחית](integrations/google-apps-script/ROLLOUT.md).
+
 התקנה והגדרה נמצאות ב־[מדריך Apps Script](integrations/google-apps-script/README.md). התחילו ב־Dry Run ובדיקת חיבור, ללא תיוג או קליטה אוטומטית של עסקאות. אחרי בדיקת הודעה מקורית ואישור מפורש, הגדירו `RIVHIT_PROCESSING_MODE=enabled` ב־Supabase ו־`RIVHIT_MODE=enabled` ב־Apps Script, ותאריך התחלה מוסכם. טריגר של דקה מיועד לעיבוד תכוף ושעת ההרצה כפופה למכסות ולתזמון Google. בדקו לוגים מצרפיים, שגיאות ותיוגים. [מכסות Apps Script](https://developers.google.com/apps-script/guides/services/quotas)
 
 `RevitaAI/Processed` מציין אישור שרת תקין, לרבות עסקה שממתינה לחשבון מאומת. `RevitaAI/Review` מציין הודעה שלא ניתן לשייך או לאמת אוטומטית. `RevitaAI/Error` מציין תקלה זמנית או בקשה שנדחתה. ניסיונות חוזרים מוגבלים וחתומים ב־nonce חדש. לאחר טיפול בבעיית תשתית, ההרצה המתוזמנת מנסה שוב הודעות שטרם קיבלו תווית סופית.
