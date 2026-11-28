@@ -50,8 +50,8 @@ function gmailAccessProbe(read) {
    const part=pending.pop();
    if(!part||typeof part!=='object')continue;
    result.mimeParts++;
-   result.hasBodyData ||= typeof part.body?.data==='string'&&part.body.data.length>0;
-   result.hasAttachmentId ||= typeof part.body?.attachmentId==='string'&&part.body.attachmentId.length>0;
+   result.hasBodyData = result.hasBodyData || typeof part.body?.data==='string'&&part.body.data.length>0;
+   result.hasAttachmentId = result.hasAttachmentId || typeof part.body?.attachmentId==='string'&&part.body.attachmentId.length>0;
    if(Array.isArray(part.parts))for(const child of part.parts)pending.push(child);
   }
   if(result.hasRaw && typeof value.raw!=='string')result.code='RAW_FIELD_NOT_STRING';
