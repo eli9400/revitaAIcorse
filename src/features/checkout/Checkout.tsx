@@ -7,7 +7,7 @@ import { useAuth } from "../../providers/auth";
 const paymentUrl =
   "https://icredit.rivhit.co.il/payment/PaymentFullPage.aspx?GroupId=b82dcbf6-b15e-4831-a928-2b01e0e74b11";
 const statuses: Record<string, string> = {
-  paid: "התשלום אושר. הקורס פתוח ללמידה.",
+  paid: "התשלום אושר. לא נמצאה הרשאת גישה פעילה. אפשר לפנות אלינו לבירור.",
   refunded: "ההזמנה סומנה כהחזר.",
   failed: "התשלום נכשל.",
   cancelled: "ההזמנה בוטלה.",
@@ -27,7 +27,9 @@ export default function Checkout() {
     queryKey: ["rivhit-order", user?.id, order],
     enabled: !!db,
     refetchInterval: (q) =>
-      q.state.data?.status === "pending" && Date.now() < deadline
+      !q.state.data?.enrolled &&
+      q.state.data?.purchase?.status === "pending" &&
+      Date.now() < deadline
         ? 5000
         : false,
     queryFn: async () => {
@@ -40,7 +42,7 @@ export default function Checkout() {
         .select("id,status,price_agorot")
         .eq("user_id", user!.id)
         .eq("course_id", courseId);
-      const result = await (
+      const purchase = (
         order
           ? base.eq("id", order)
           : base
@@ -48,8 +50,19 @@ export default function Checkout() {
               .order("created_at", { ascending: false })
               .limit(1)
       ).maybeSingle();
+      const [result, enrollment] = await Promise.all([
+        purchase,
+        db!
+          .from("enrollments")
+          .select("id")
+          .eq("user_id", user!.id)
+          .eq("course_id", courseId)
+          .eq("active", true)
+          .maybeSingle(),
+      ]);
       if (result.error) throw result.error;
-      return result.data;
+      if (enrollment.error) throw enrollment.error;
+      return { purchase: result.data, enrolled: !!enrollment.data };
     },
   });
   async function open() {
@@ -76,7 +89,19 @@ export default function Checkout() {
       setBusy(false);
     }
   }
-  const current = q.data;
+  const enrolled = demo ? demoEnrollment(user!.id, courseId) : q.data?.enrolled;
+  if (enrolled)
+    return (
+      <section className="wrap page narrow">
+        <div className="panel stack">
+          <h1>הקורס פתוח ללמידה</h1>
+          <Link to="/dashboard" className="button primary">
+            מעבר ללמידה
+          </Link>
+        </div>
+      </section>
+    );
+  const current = q.data?.purchase;
   const pending = current?.status === "pending";
   return (
     <section className="wrap page narrow">
@@ -134,12 +159,6 @@ export default function Checkout() {
         {current && !pending && <p role="status">{statuses[current.status]}</p>}
         {order && !current && !q.isPending && !q.isError && (
           <p>{statuses.missing}</p>
-        )}
-        {(current?.status === "paid" ||
-          (demo && demoEnrollment(user!.id, courseId))) && (
-          <Link to="/dashboard" className="button primary">
-            מעבר ללמידה
-          </Link>
         )}
         {!current &&
           !order &&

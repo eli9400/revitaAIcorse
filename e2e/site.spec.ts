@@ -53,6 +53,11 @@ test("student is blocked from admin and locked until demo purchase, then can res
   await page.getByRole("link", { name: "לסיכום ההזמנה" }).click();
   await page.getByRole("button", { name: "אישור עסקת הדגמה" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goto("/checkout");
+  await expect(
+    page.getByRole("heading", { name: "הקורס פתוח ללמידה" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "מעבר ללמידה" }).click();
   await page.getByRole("link", { name: "המשך למידה" }).click();
   await page.getByRole("button", { name: "סימון שיעור כהושלם" }).click();
   await expect(

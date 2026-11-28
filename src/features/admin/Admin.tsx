@@ -717,6 +717,14 @@ export default function Admin() {
                                     },
                                     r.id,
                                   );
+                                await Promise.all([
+                                  query.invalidateQueries({
+                                    queryKey: ["learning", r.id, courseId],
+                                  }),
+                                  query.invalidateQueries({
+                                    queryKey: ["rivhit-order", r.id],
+                                  }),
+                                ]);
                               })
                             }
                           >
