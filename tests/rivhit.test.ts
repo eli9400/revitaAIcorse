@@ -107,3 +107,111 @@ test("historical Apps Script dry run reads a bounded window without labels or po
   expect(query[0]).toContain("before:");
   expect(query[0]).not.toContain("-label:");
 });
+
+test("dry run diagnoses an empty header and MIME without echoing fixture data", async () => {
+  const logs: string[] = [];
+  const privateMarker = "private-fixture@example.test";
+  const header = (name: string, value?: string) => ({ name, value });
+  const headers = [
+    header("Subject", "פרטי עסקה שבוצעה"),
+    header("X-Empty"),
+    header("From", "donotreply@rivhit.co.il"),
+    header(
+      "Received",
+      "from relay.rivhit.co.il by mx.google.com with ESMTPS id fixture",
+    ),
+    header(
+      "Authentication-Results",
+      "mx.google.com; spf=pass smtp.mailfrom=donotreply@rivhit.co.il; dkim=pass header.i=@rivhit.co.il; dmarc=pass header.from=rivhit.co.il",
+    ),
+  ];
+  const context = createContext({
+    console: { log: (record: string) => logs.push(record) },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (key: string) =>
+          key === "RIVHIT_START_AT" ? "2026-11-23T00:00:00+02:00" : null,
+      }),
+    },
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => true,
+        releaseLock: () => undefined,
+      }),
+    },
+    Gmail: {
+      Users: {
+        Messages: {
+          list: () => ({ messages: [{ id: privateMarker }] }),
+          get: () => ({
+            internalDate: Date.parse("2026-11-23T09:00:00+02:00"),
+            payload: {
+              headers,
+              mimeType: "multipart/alternative",
+              parts: [
+                { mimeType: "text/html", body: { data: "!bad" } },
+                {
+                  mimeType: "text/plain",
+                  body: {
+                    data: Buffer.from(
+                      "סיכום פרטי עסקה\nבונים בית ברוויט עם AI\n" +
+                        privateMarker,
+                    ).toString("base64url"),
+                  },
+                },
+              ],
+            },
+          }),
+        },
+      },
+    },
+    Utilities: {
+      base64DecodeWebSafe: (v: string) => Buffer.from(v, "base64url"),
+      newBlob: (v: Buffer) => ({ getDataAsString: () => v.toString("utf8") }),
+    },
+    headers,
+    privateMarker,
+  });
+  for (const file of ["Config", "Code", "Mime", "EmailParser", "Security"]) {
+    runInContext(
+      await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
+      context,
+    );
+  }
+  expect(runInContext("dryRun()", context)).toMatchObject({
+    authenticatedSource: 1,
+    courseCandidate: 1,
+    review: 1,
+    error: 0,
+  });
+  expect(JSON.parse(logs[0])).toMatchObject({
+    authentication: {
+      code: "AUTH_VERIFIED",
+      spfAligned: true,
+      dkimAligned: true,
+      dmarcAligned: true,
+    },
+    mime: { plainParts: 1, decodeFailures: 1, complete: false },
+    product: { html: false, plain: true },
+    transaction: { plain: { code: "DETAILS_FIELDS_MISSING" } },
+  });
+  expect(logs.join("\n")).not.toContain(privateMarker);
+  expect(
+    runInContext(
+      "const diagnostics = {}; gmailAuthentic([...headers, { name: 'Received' }], diagnostics); diagnostics.code",
+      context,
+    ),
+  ).toBe("AUTH_HEADERS_INVALID");
+  runInContext(
+    "gmailAuthentic = () => { throw new TypeError(privateMarker); }; dryRun();",
+    context,
+  );
+  expect(JSON.parse(logs[2])).toMatchObject({
+    error: {
+      stage: "authentication",
+      type: "TypeError",
+      code: "AUTH_CHECK_FAILED",
+    },
+  });
+  expect(logs.join("\n")).not.toContain(privateMarker);
+});

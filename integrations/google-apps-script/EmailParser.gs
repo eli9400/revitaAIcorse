@@ -9,9 +9,11 @@ function htmlText(text) {
   return n>0&&n<=0x10ffff?String.fromCodePoint(n):all;
  });
 }
-function parseRivhit(text,parseDate){
+function parseRivhit(text,parseDate, diagnostics = {}){
  const rows=normalize(text).split(/\r?\n/).map(normalize).filter(Boolean);
- if(!rows.some(row=>row.includes('סיכום פרטי עסקה'))||!rows.some(row=>row.includes(RIVHIT.product)))return null;
+ diagnostics.summaryFound=rows.some(row=>row.includes('סיכום פרטי עסקה'));
+ diagnostics.productFound=rows.some(row=>row.includes(RIVHIT.product));
+ if(!diagnostics.summaryFound||!diagnostics.productFound){diagnostics.code='DETAILS_MARKERS_MISSING';return null;}
  const labels={
   date:['תאריך ושעה','תאריך עסקה','תאריך'],email:['כתובת דוא"ל','דוא"ל','אימייל'],
   product:['תיאור פריט','תיאור הפריט'],quantity:['כמות'],amount:['סכום שחויב','סכום לחיוב'],
@@ -25,18 +27,23 @@ function parseRivhit(text,parseDate){
   const key=aliases[m?.[1]||line];
   if(!key)continue;
   const value=m?.[2]||rows[i+1];
-  if(!value||aliases[value]||data[key]&&data[key]!==value)return {review:true};
+  if(!value||aliases[value]||data[key]&&data[key]!==value){diagnostics.code='DETAILS_AMBIGUOUS';diagnostics.field=key;return {review:true};}
   data[key]=value;
   if(!m?.[2])i++;
  }
- if(!['date','email','product','amount','currency','voucher','terminal','quantity','type','terminalName'].every(k=>data[k]))return {review:true};
+ diagnostics.missing=['date','email','product','amount','currency','voucher','terminal','quantity','type','terminalName'].filter(k=>!data[k]);
+ if(diagnostics.missing.length){diagnostics.code='DETAILS_FIELDS_MISSING';return {review:true};}
  const amount=data.amount.match(/^(\d{1,8})(?:[.,](\d{1,2}))?$/);
  const currency=['ILS','ש"ח','₪','ש״ח'].includes(data.currency)?'ILS':/^[A-Z]{3}$/.test(data.currency)?data.currency:'XXX';
  const timestamp=parseDate(data.date);
- if(!amount||!timestamp||!/^\S+@[^\s@]+\.[^\s@]+$/.test(data.email)||!/^\d{1,24}$/.test(data.voucher)||!/^\d{1,20}$/.test(data.terminal))return {review:true};
+ diagnostics.invalid=Object.entries({amount:!!amount,date:!!timestamp,email:/^\S+@[^\s@]+\.[^\s@]+$/.test(data.email),voucher:/^\d{1,24}$/.test(data.voucher),terminal:/^\d{1,20}$/.test(data.terminal)}).filter(([,ok])=>!ok).map(([field])=>field);
+ if(diagnostics.invalid.length){diagnostics.code='DETAILS_FORMAT_INVALID';return {review:true};}
  const n=Number(amount[1])*100+Number((amount[2]||'').padEnd(2,'0'));
  const positive=['חיוב','עסקת חיוב','רגילה','עסקה רגילה'].includes(data.type);
- return {review:!positive||data.quantity!=='1'||data.terminalName!==normalize(RIVHIT.terminalName)||n!==RIVHIT.amount||currency!=='ILS'||data.product!==RIVHIT.product||data.terminal!==RIVHIT.terminal,
+ diagnostics.matches={type:positive,quantity:data.quantity==='1',terminalName:data.terminalName===normalize(RIVHIT.terminalName),amount:n===RIVHIT.amount,currency:currency==='ILS',product:data.product===RIVHIT.product,terminal:data.terminal===RIVHIT.terminal};
+ const review=!Object.values(diagnostics.matches).every(Boolean);
+ diagnostics.code=review?'DETAILS_MISMATCH':'DETAILS_VERIFIED';
+ return {review,
   payload:{voucher_number:data.voucher,terminal_number:data.terminal,transaction_timestamp:timestamp,customer_email:data.email.toLowerCase(),product_name:data.product,amount_agorot:n,currency}};
 }
 function parseRivhitDate(value){
