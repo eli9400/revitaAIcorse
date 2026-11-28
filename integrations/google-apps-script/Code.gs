@@ -134,7 +134,7 @@ function scanRivhit(forceDryRun, pilot){
    }
    token=page.nextPageToken;
   }while(token&&Date.now()<deadline);
-  discovery.truncated ||= !!token;
+  discovery.truncated=discovery.truncated||!!token;
   if(pilot)pilot.complete=!discovery.truncated&&Date.now()<deadline;
   console.log(JSON.stringify({dryRun:isDryRun,...counters,discovery}));
   return counters;
