@@ -67,6 +67,7 @@ function LessonBody({
         <div className="player">
           <video
             controls
+            playsInline
             src={source.url}
             poster={source.poster}
             preload="metadata"
@@ -204,7 +205,12 @@ export default function Learning({
         </div>
       ) : (
         <div className="app-grid learning">
-          <aside className="panel course-list" aria-label="רשימת שיעורים">
+          <aside
+            id="course-lessons"
+            className="panel course-list"
+            aria-label="רשימת שיעורים"
+          >
+            <h2>שיעורי הקורס</h2>
             {lessons.map((l) => (
               <NavLink
                 key={l.id}
@@ -238,16 +244,30 @@ export default function Learning({
               </div>
             </article>
           ) : current ? (
-            <LessonBody
-              key={current.id}
-              lesson={current}
-              user={user!.id}
-              done={completed.has(current.id)}
-              previous={lessons[i - 1]}
-              next={lessons[i + 1]}
-            />
+            <div className="lesson-content stack">
+              <a className="lesson-list-link" href="#course-lessons">
+                לרשימת השיעורים
+              </a>
+              <LessonBody
+                key={current.id}
+                lesson={current}
+                user={user!.id}
+                done={completed.has(current.id)}
+                previous={lessons[i - 1]}
+                next={lessons[i + 1]}
+              />
+            </div>
           ) : (
-            <p role="status">השיעור אינו זמין.</p>
+            <div className="panel stack">
+              <p role="status">
+                {fallback
+                  ? "השיעור המבוקש אינו זמין."
+                  : "עדיין אין שיעורים שפורסמו בקורס."}
+              </p>
+              {fallback && (
+                <Link to={path + "/lesson/" + fallback.id}>לשיעור זמין</Link>
+              )}
+            </div>
           )}
         </div>
       )}

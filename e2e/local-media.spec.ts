@@ -39,6 +39,20 @@ test("local course plays and downloads the mapped resource", async ({
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "שיעור 1 - דף נלווה.pdf" }).click();
   const download = await pending;
+  await expect(
+    page
+      .getByRole("complementary", { name: "רשימת שיעורים" })
+      .getByRole("link"),
+  ).toHaveCount(8);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(
+    page.getByRole("link", { name: "לרשימת השיעורים" }),
+  ).toBeVisible();
+  const player = await video.boundingBox();
+  const list = await page
+    .getByRole("complementary", { name: "רשימת שיעורים" })
+    .boundingBox();
+  expect(player!.y).toBeLessThan(list!.y);
   expect(download.suggestedFilename()).toBe("שיעור 1 - דף נלווה.pdf");
   expect(await download.failure()).toBeNull();
 });

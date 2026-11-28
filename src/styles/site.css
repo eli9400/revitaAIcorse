@@ -531,6 +531,20 @@ footer {
   align-items: start;
   gap: 1.2rem;
 }
+.learning .lesson-content {
+  min-inline-size: 0;
+}
+.learning .lesson-list-link {
+  display: none;
+}
+@media (max-width: 700px) {
+  .learning .lesson-content {
+    grid-row: 1;
+  }
+  .learning .lesson-list-link {
+    display: inline;
+  }
+}
 .player {
   aspect-ratio: 16/9;
   background: #11162a;
