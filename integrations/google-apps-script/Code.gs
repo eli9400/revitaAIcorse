@@ -4,6 +4,15 @@ function labelIds(){
 }
 function processRivhitPayments(){return scanRivhit(false);}
 function dryRun(){return scanRivhit(true);}
+function retryRivhitReview(){
+ const id=PropertiesService.getScriptProperties().getProperty('RIVHIT_RETRY_MESSAGE_ID');
+ if(!settings(false).enabled||!id||!/^[a-f\d]{8,32}$/i.test(id))
+  throw new Error('Enable processing and set RIVHIT_RETRY_MESSAGE_ID to the reviewed message ID.');
+ const result=scanRivhit(false,{messageId:id,retryReview:true});
+ if(result&&(result.matched||result.pending||result.duplicate))
+  PropertiesService.getScriptProperties().deleteProperty('RIVHIT_RETRY_MESSAGE_ID');
+ return result;
+}
 function safeScanError(error, stage) {
  const names=['TypeError','RangeError','SyntaxError','ReferenceError','Error'];
  const type=names.includes(error?.name)?error.name:'Error';
@@ -22,26 +31,32 @@ function scanRivhit(forceDryRun, pilot){
   const pilotRun=!!pilot?.messageId;
   const isDryRun=forceDryRun||!config.enabled&&!pilotRun;
   const connection=isDryRun?null:settings();
-  const ids=isDryRun||pilotRun?null:labelIds();
+  const ids=isDryRun||pilotRun&&!pilot.retryReview?null:labelIds();
   let token;
   const counters={matched:0,pending:0,review:0,duplicate:0,error:0,exactSubject:0,authenticatedSource:0,courseCandidate:0,validPaymentDetails:0,wouldApprove:0};
   const start=Date.now();
   const deadline=start+40000;
   const bounded=isDryRun||pilotRun;
-  const query='from:'+RIVHIT.sender+' subject:"'+RIVHIT.subject+'" after:'+(Math.floor(config.start/1000)-1)+(bounded&&config.dryRunEnd?' before:'+Math.ceil(config.dryRunEnd/1000):'')+(bounded?'':' -label:RevitaAI/Processed -label:RevitaAI/Review');
+  const query='from:'+RIVHIT.sender+(bounded?' subject:"'+RIVHIT.subject+'"':'')+' after:'+(Math.floor(config.start/1000)-1)+(bounded&&config.dryRunEnd?' before:'+Math.ceil(config.dryRunEnd/1000):'')+(bounded?'':' -label:RevitaAI/Processed -label:RevitaAI/Review');
+  const discovery={pages:0,found:0,examined:0,alreadyProcessed:0,alreadyReview:0,outsideWindow:0,subjectMismatch:0,noCourseProduct:0,retryable:0,truncated:false};
   do {
    scanStage="messageList";
    const page=pilotRun?{messages:[{id:pilot.messageId}]}:gmailRestList({q:query,maxResults:30,pageToken:token},deadline);
+   discovery.pages++;
+   discovery.found+=(page.messages||[]).length;
    for(const record of page.messages||[]){
-    if(Date.now()-start>40000)break;
+    if(Date.now()>=deadline){discovery.truncated=true;break;}
+    discovery.examined++;
     const report={stage:"messageFetch"};
     try{
      const meta=gmailRestMessage(record.id,{format:'full'},deadline);
      const received=Number(meta.internalDate);
-     if(!Number.isFinite(received)||received<config.start||bounded&&config.dryRunEnd&&received>=config.dryRunEnd)continue;
+     if(!Number.isFinite(received)||received<config.start||bounded&&!pilot?.retryReview&&config.dryRunEnd&&received>=config.dryRunEnd){discovery.outsideWindow++;continue;}
+     if(ids&&!pilotRun&&meta.labelIds?.includes(ids[0])){discovery.alreadyProcessed++;continue;}
+     if(ids&&!pilotRun&&meta.labelIds?.includes(ids[1])){discovery.alreadyReview++;continue;}
      report.stage="subject";
      const headers=meta.payload?.headers??[];
-     if(normalize((Array.isArray(headers)?headers:[]).find(h=>typeof h?.name==='string'&&h.name.toLowerCase()==='subject')?.value)!==RIVHIT.subject)continue;
+     if(normalize((Array.isArray(headers)?headers:[]).find(h=>typeof h?.name==='string'&&h.name.toLowerCase()==='subject')?.value)!==RIVHIT.subject){discovery.subjectMismatch++;continue;}
      counters.exactSubject++;
      report.stage="authentication";
      report.authentication={};
@@ -49,10 +64,15 @@ function scanRivhit(forceDryRun, pilot){
 
      if(isDryRun) report.authentication.dkimCoverage=gmailDkimCoverage(headers);
      let raw;
+     report.authentication.dkim={verified:false,code:'DKIM_SIZE_ESTIMATE_UNAVAILABLE'};
      if(config.url&&config.secret&&Number.isSafeInteger(meta.sizeEstimate)&&meta.sizeEstimate>0&&meta.sizeEstimate<=262500){
       try {raw=gmailRestMessage(record.id,{format:"raw"},deadline);}
       catch {report.authentication.dkim={verified:false,code:"DKIM_RAW_READ_FAILED"};}
       if(raw)report.authentication.dkim=verifyRivhitRaw(config,raw.raw);
+     }
+     if(!isDryRun&&['DKIM_RAW_READ_FAILED','DKIM_SERVICE_UNAVAILABLE','DKIM_SERVICE_RETRYABLE'].includes(report.authentication.dkim.code)){
+      discovery.retryable++;
+      continue;
      }
      const dkimVerified=report.authentication.dkim?.verified===true;
      if(verified||dkimVerified)counters.authenticatedSource++;
@@ -79,7 +99,7 @@ function scanRivhit(forceDryRun, pilot){
      const plain=bodies.plain;
      report.stage='product';
      report.product={html:normalize(html).includes(RIVHIT.product),plain:normalize(plain).includes(RIVHIT.product)};
-     if(!normalize(html+' '+plain).includes(RIVHIT.product))continue;
+     if(!normalize(html+' '+plain).includes(RIVHIT.product)){discovery.noCourseProduct++;continue;}
      counters.courseCandidate++;
      report.stage="transaction";
      report.transaction={html:{}};
@@ -89,6 +109,7 @@ function scanRivhit(forceDryRun, pilot){
      if(parsed?.detailsValid)counters.validPaymentDetails++;
      const beforeStart=parsed?.payload&&Date.parse(parsed.payload.transaction_timestamp)<config.start;
      const emailApproved=applyRivhitEmailPolicy(parsed,report.transaction.html,dkimVerified,beforeStart);
+     report.decision=beforeStart?'TRANSACTION_BEFORE_START':emailApproved?'EMAIL_ACCEPTED':!dkimVerified?'DKIM_NOT_VERIFIED':'DETAILS_NOT_ACCEPTED';
      let status='review';
      if(isDryRun&&emailApproved){
       counters.wouldApprove++;
@@ -97,23 +118,25 @@ function scanRivhit(forceDryRun, pilot){
      }
      if(parsed?.payload&&!beforeStart&&!isDryRun&&(!pilotRun||emailApproved)){
       report.stage='webhook';
-      status=webhook(connection,{source:emailApproved?'rivhit-gmail':'rivhit-review',gmail_message_id:record.id,...parsed.payload});
+      status=webhook(connection,{source:emailApproved?'rivhit-gmail':'rivhit-review',gmail_message_id:record.id,...parsed.payload,...(pilot?.retryReview?{retry_review:true}:{})});
+      report.webhookStatus=status;
      }
      if(status)counters[status]++;
      report.stage="labels";
-     if(ids)Gmail.Users.Messages.modify({addLabelIds:[ids[status==='review'?1:0]],removeLabelIds:[ids[2]]},'me',record.id);
+     if(ids)Gmail.Users.Messages.modify({addLabelIds:[ids[status==='review'?1:0]],removeLabelIds:status==='review'?[ids[2]]:[ids[1],ids[2]]},'me',record.id);
      report.stage="complete";
     }catch(error){
      report.error=safeScanError(error,report.stage);
      counters.error++;
      if(ids)Gmail.Users.Messages.modify({addLabelIds:[ids[2]]},'me',record.id);
     }
-    finally{if(isDryRun&&(report.authentication||report.error))console.log(JSON.stringify(report));}
+    finally{if(report.authentication||report.error)console.log(JSON.stringify(report));}
    }
    token=page.nextPageToken;
-  }while(token&&Date.now()-start<40000&&isDryRun);
-  if(pilot)pilot.complete=!token&&Date.now()<deadline;
-  console.log(JSON.stringify({dryRun:isDryRun,...counters}));
+  }while(token&&Date.now()<deadline);
+  discovery.truncated ||= !!token;
+  if(pilot)pilot.complete=!discovery.truncated&&Date.now()<deadline;
+  console.log(JSON.stringify({dryRun:isDryRun,...counters,discovery}));
   return counters;
  }catch(error){console.log(JSON.stringify({error:safeScanError(error,scanStage)}));throw new Error("Rivhit scan did not complete.");}finally{lock.releaseLock();}
 }

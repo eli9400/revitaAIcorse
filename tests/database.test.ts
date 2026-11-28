@@ -261,6 +261,41 @@ test("Rivhit is replay-safe, waits for verified accounts, and revokes on refund"
   await pg.exec("reset role");
 });
 
+test("review retry requires a verified identical receipt and remains idempotent", async () => {
+  const fixture = {
+    source: "rivhit-gmail",
+    gmail_message_id: "100000009",
+    voucher_number: "509",
+    terminal_number: "2363256",
+    transaction_timestamp: new Date().toISOString(),
+    customer_email: "later@example.test",
+    product_name: "בונים בית ברוויט עם AI",
+    amount_agorot: 5000,
+    currency: "ILS",
+  };
+  const ingest = async (payload: object) =>
+    (
+      await pg.query("select public.ingest_rivhit_receipt($1,$2) as status", [
+        crypto.randomUUID(),
+        payload,
+      ])
+    ).rows;
+  const retry = { ...fixture, retry_review: true };
+  expect(await ingest(retry)).toEqual([{ status: "review" }]);
+  expect(await ingest({ ...fixture, source: "rivhit-review" })).toEqual([
+    { status: "review" },
+  ]);
+  expect(await ingest({ ...retry, source: "rivhit-review" })).toEqual([
+    { status: "review" },
+  ]);
+  expect(await ingest({ ...retry, voucher_number: "510" })).toEqual([
+    { status: "review" },
+  ]);
+  expect(await ingest(fixture)).toEqual([{ status: "review" }]);
+  expect(await ingest(retry)).toEqual([{ status: "pending" }]);
+  expect(await ingest(retry)).toEqual([{ status: "duplicate" }]);
+});
+
 test("provider-confirmed manual receipt stays locked until explicit admin approval", async () => {
   const learner = "30000000-0000-4000-8000-000000000004";
   const email = "manual-review@example.test";

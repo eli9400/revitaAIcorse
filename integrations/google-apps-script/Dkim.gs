@@ -5,7 +5,9 @@ function verifyRivhitRaw(config, raw) {
  try {
   const url = config.url.replace(/rivhit-email-payment$/, 'rivhit-dkim');
   const response = UrlFetchApp.fetch(url,signedRequest(config,{raw}));
-  if(response.getResponseCode()!==200)return {verified:false,code:'DKIM_SERVICE_REJECTED'};
+  const status=response.getResponseCode();
+  if(status===408||status===429||status>=500)return {verified:false,code:'DKIM_SERVICE_RETRYABLE'};
+  if(status!==200)return {verified:false,code:'DKIM_SERVICE_REJECTED'};
   const result=JSON.parse(response.getContentText());
   const verified=result.verified===true && result.code==='DKIM_VERIFIED';
   const codes=['DKIM_MESSAGE_SIZE','DKIM_HEADER_FORMAT','DKIM_DUPLICATE_HEADERS','DKIM_MIME_HEADERS_INVALID',

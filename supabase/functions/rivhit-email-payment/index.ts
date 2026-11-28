@@ -8,7 +8,7 @@ const schema=z.discriminatedUnion('source',[
  voucher_number:z.string().regex(/^[0-9]{1,24}$/),terminal_number:z.string().regex(/^[0-9]{1,20}$/),
  transaction_timestamp:z.iso.datetime(),customer_email:z.email().max(254),
  product_name:z.string().trim().min(1).max(160),amount_agorot:z.number().int().min(0).max(1000000000),
- currency:z.string().regex(/^[A-Z]{3}$/)
+ currency:z.string().regex(/^[A-Z]{3}$/),retry_review:z.literal(true).optional()
  }).strict()
 ])
 endpoint(async req=>{

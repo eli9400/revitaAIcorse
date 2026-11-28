@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { db, demo, getLanding, money, courseId } from "../../services/data";
@@ -6,6 +6,7 @@ import { grantDemo, demoEnrollment } from "../../services/learning";
 import { useAuth } from "../../providers/auth";
 const paymentUrl =
   "https://icredit.rivhit.co.il/payment/PaymentFullPage.aspx?GroupId=b82dcbf6-b15e-4831-a928-2b01e0e74b11";
+const pollingWindowMs = 120_000;
 const statuses: Record<string, string> = {
   paid: "התשלום אושר. לא נמצאה הרשאת גישה פעילה. אפשר לפנות אלינו לבירור.",
   refunded: "ההזמנה סומנה כהחזר.",
@@ -19,7 +20,9 @@ export default function Checkout() {
   const query = useQueryClient();
   const [params] = useSearchParams();
   const order = params.get("order");
-  const [deadline, setDeadline] = useState(() => Date.now() + 120000);
+  const [deadline, setDeadline] = useState(() => Date.now() + pollingWindowMs);
+  const [pollingExpired, setPollingExpired] = useState(false);
+  const [confirmUnpaid, setConfirmUnpaid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const course = useQuery({ queryKey: ["landing"], queryFn: getLanding });
@@ -29,6 +32,7 @@ export default function Checkout() {
     refetchInterval: (q) =>
       !q.state.data?.enrolled &&
       q.state.data?.purchase?.status === "pending" &&
+      !pollingExpired &&
       Date.now() < deadline
         ? 5000
         : false,
@@ -65,6 +69,32 @@ export default function Checkout() {
       return { purchase: result.data, enrolled: !!enrollment.data };
     },
   });
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setPollingExpired(true),
+      Math.max(0, deadline - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [deadline]);
+  const refetchStatus = q.refetch;
+  useEffect(() => {
+    if (!db) return;
+    const resume = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setPollingExpired(false);
+      setDeadline(Date.now() + pollingWindowMs);
+      void refetchStatus();
+    };
+    window.addEventListener("pageshow", resume);
+    return () => window.removeEventListener("pageshow", resume);
+  }, [refetchStatus]);
+  const paidWithAccess =
+    !!q.data?.enrolled && q.data.purchase?.status === "paid";
+  useEffect(() => {
+    if (!paidWithAccess) return;
+    void query.invalidateQueries({ queryKey: ["learning", user!.id] });
+    navigate("/dashboard", { replace: true });
+  }, [paidWithAccess, navigate, query, user]);
   async function open() {
     if (demo) {
       grantDemo(user!.id, courseId);
@@ -72,13 +102,21 @@ export default function Checkout() {
       navigate("/dashboard");
       return;
     }
-    if (!db || busy) return;
+    if (!db || busy || q.isFetching) return;
     setBusy(true);
     setError("");
     try {
+      const checked = await q.refetch();
+      if (checked.isError) throw Error();
+      if (checked.data?.enrolled || checked.data?.purchase?.status === "paid")
+        return;
+      if (checked.data?.purchase?.status === "pending" && !confirmUnpaid)
+        return;
       const r = await db.rpc("open_rivhit_order", { target_course: courseId });
       if (r.error || !r.data) throw Error();
-      setDeadline(Date.now() + 120000);
+      setConfirmUnpaid(false);
+      setPollingExpired(false);
+      setDeadline(Date.now() + pollingWindowMs);
       navigate("/checkout?order=" + encodeURIComponent(r.data), {
         replace: true,
       });
@@ -103,6 +141,12 @@ export default function Checkout() {
     );
   const current = q.data?.purchase;
   const pending = current?.status === "pending";
+  const canRetry =
+    !demo &&
+    q.isSuccess &&
+    ((pending && pollingExpired) ||
+      current?.status === "failed" ||
+      current?.status === "cancelled");
   return (
     <section className="wrap page narrow">
       <div className="panel stack">
@@ -123,8 +167,16 @@ export default function Checkout() {
         {pending && (
           <>
             <div className="notice" role="status">
-              <strong>תודה! אנחנו ממתינים לאישור התשלום שלך.</strong>
+              <strong>ממתינים לאישור התשלום</strong>
               <p>הגישה לקורס תיפתח לאחר קליטת אישור העסקה.</p>
+              <p>
+                <strong>אם כבר שילמתם, אל תשלמו שוב.</strong>
+              </p>
+              <p>
+                {pollingExpired
+                  ? "הבדיקה האוטומטית הסתיימה. אפשר לבדוק את סטטוס הרכישה ידנית."
+                  : "הסטטוס מתעדכן אוטומטית כל 5 שניות במשך עד שתי דקות."}
+              </p>
               <p>
                 השתמשת בכתובת דוא״ל אחרת בעת התשלום? ניתן לפנות אלינו לקבלת
                 סיוע.
@@ -133,18 +185,7 @@ export default function Checkout() {
                 <p>{course.data.settings.contact}</p>
               )}
             </div>
-            <p>
-              בדף הסליקה יש להשתמש בכתובת שבה נרשמת לאתר{" "}
-              <bdi>{user?.email}</bdi>.
-            </p>
-            <p>
-              פתיחת דף הסליקה אינה מחייבת אותך. אם כבר שילמת, אפשר לבדוק את המצב
-              בלי לשלם שוב.
-            </p>
             <div className="actions">
-              <a className="button primary" href={paymentUrl}>
-                המשך לתשלום ב־iCredit
-              </a>
               <button
                 className="button ghost"
                 onClick={() => void q.refetch()}
@@ -156,13 +197,36 @@ export default function Checkout() {
             <p>אפשר לחזור לעמוד מאוחר יותר כדי לבדוק את ההזמנה.</p>
           </>
         )}
+        {canRetry && (
+          <details>
+            <summary>חזרה לתשלום אם העסקה לא בוצעה</summary>
+            <div className="stack">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={confirmUnpaid}
+                  onChange={(e) => setConfirmUnpaid(e.target.checked)}
+                />
+                בדקתי והעסקה לא חויבה
+              </label>
+              <button
+                type="button"
+                className="button ghost"
+                disabled={!confirmUnpaid || busy || q.isFetching}
+                onClick={() => void open()}
+              >
+                פתיחת דף התשלום מחדש
+              </button>
+            </div>
+          </details>
+        )}
         {current && !pending && <p role="status">{statuses[current.status]}</p>}
         {order && !current && !q.isPending && !q.isError && (
           <p>{statuses.missing}</p>
         )}
         {!current &&
           !order &&
-          (!q.isPending || demo) &&
+          (q.isSuccess || demo) &&
           (demo ||
             (course.data?.course.published &&
               course.data.course.price_agorot === 5000)) && (

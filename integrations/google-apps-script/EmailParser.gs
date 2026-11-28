@@ -56,6 +56,7 @@ function parseRivhit(text,parseDate, diagnostics = {}, item){
   rows.some(row=>/^(?:(?:העסקה|החיוב|התשלום|הסליקה|עסקה)\s+)(?:נכשל|נדח|בוטל|ממתינ|בהמתנה|לא הושלמ|לא אושר|לא בוצע|זוכ)/.test(row));
  const knownStatus=!data.paymentStatus||['הצלחה','הצליח','הצליחה','בוצעה','בוצע','אושרה','אושר','הושלמה','הושלם','עסקה בוצעה בהצלחה','עסקה אושרה'].includes(data.paymentStatus);
  const matchesTemplate=!!item&&chargedAmount&&knownStatus;
+ diagnostics.approvalSignals={structuredItem:!!item,chargedAmount,knownStatus,negativeStatus:blocked};
  diagnostics.paymentEvidence=blocked?'NEGATIVE_EMAIL_STATUS':data.paymentStatus?'EMAIL_STATUS_ONLY':'NO_PROVIDER_CONFIRMATION';
  diagnostics.matches={type:chargeType,quantity:data.quantity==='1',terminalName:data.terminalName===normalize(RIVHIT.terminalName),amount:n===RIVHIT.amount,currency:currency==='ILS',product:data.product===RIVHIT.product,terminal:data.terminal===RIVHIT.terminal};
  if(item){diagnostics.matches.price=rivhitAgorot(item.price)===n;diagnostics.matches.lineTotal=rivhitAgorot(item.lineTotal)===n;}
