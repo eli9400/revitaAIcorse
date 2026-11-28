@@ -742,3 +742,64 @@ test("Rivhit HTML reads a nested item table by column and rejects additional lin
     diagnostics: { matches: { price: false, lineTotal: true } },
   });
 });
+
+test("regular credit is a payment method and neither email status nor claimed DKIM proves payment", async () => {
+  const text = [
+    "סיכום פרטי עסקה",
+    "תאריך: 23/11/2026 09:30",
+    "כתובת דוא״ל: buyer@example.test",
+    "תיאור פריט: בונים בית ברוויט עם AI",
+    "כמות: 1",
+    "סכום שחויב: 50.00",
+    "מטבע: ש״ח",
+    "מספר שובר: 12",
+    "מספר מסוף: 2363256",
+    "שם מסוף: עצמאי שכיר בע״מ",
+    "סוג עסקה: אשראי רגיל",
+  ].join("\n");
+  const context = createContext({ text });
+  for (const file of ["Config", "EmailParser", "Security"])
+    runInContext(
+      await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
+      context,
+    );
+  const result = runInContext(
+    `
+  const check = (status) => {
+   const d={};
+   const parsed=parseRivhit(text+(status?"\\nסטטוס עסקה: "+status:""),()=>"2026-11-23T07:30:00Z",d);
+   return {parsed,d};
+  };
+  const headers=[{name:"From",value:RIVHIT.sender},{name:"Subject",value:RIVHIT.subject},{name:"Content-Type",value:"text/html"}];
+  const signature={name:"DKIM-Signature",value:"v=1; a=rsa-sha256; d=rivhit.co.il; s=synthetic; h=from:subject:content-type; bh=synthetic; b=synthetic"};
+  ({missing:check(""),success:check("הצלחה"),failures:["נכשלה","זיכוי","בוטלה","ממתינה","לא הושלמה"].map(check),
+    coverage:gmailDkimCoverage([...headers,signature]),
+    partial:gmailDkimCoverage([...headers,{...signature,value:signature.value+"; l=100"}]),
+    unaligned:gmailDkimCoverage([...headers,{...signature,value:signature.value.replace("rivhit.co.il","example.test")}])})
+ `,
+    context,
+  );
+  expect(result.missing).toMatchObject({
+    parsed: { review: true, detailsValid: true },
+    d: { matches: { type: true }, code: "DETAILS_PAYMENT_STATUS_UNVERIFIED" },
+  });
+  expect(result.success).toMatchObject({
+    parsed: { review: true },
+    d: { paymentEvidence: "EMAIL_STATUS_ONLY" },
+  });
+  for (const entry of result.failures) {
+    expect(entry).toMatchObject({
+      parsed: { review: true },
+      d: { code: "DETAILS_NON_SUCCESS_STATUS" },
+    });
+    expect(entry.parsed.payload).toBeUndefined();
+  }
+  expect(result.coverage).toMatchObject({
+    signatureCount: 1,
+    eligibleCoverageClaims: 1,
+    independentlyVerified: false,
+  });
+  expect(result.partial.eligibleCoverageClaims).toBe(0);
+  expect(result.unaligned.eligibleCoverageClaims).toBe(0);
+  expect(JSON.stringify(result.coverage)).not.toContain("synthetic");
+});

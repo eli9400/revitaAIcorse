@@ -45,6 +45,7 @@ function scanRivhit(forceDryRun){
      report.authentication={};
      const verified=gmailAuthentic(headers,report.authentication);
      if(verified)counters.authenticatedSource++;
+     if(isDryRun) report.authentication.dkimCoverage=gmailDkimCoverage(headers);
      report.stage="mime";
      report.mime={};
      let bodies=messageBodies(meta.payload,report.mime,id=>gmailRestAttachment(record.id,id,deadline));
@@ -57,7 +58,6 @@ function scanRivhit(forceDryRun){
      report.mime.bodyDecoded=!!(bodies.html||bodies.plain);
      report.mime.plainLength=bodies.plain.length;
      report.mime.htmlLength=bodies.html.length;
-     const verifiedBody=report.mime.complete&&report.mime.method==="gmail-api-full";
      const html=htmlText(bodies.html);
      const plain=bodies.plain;
      report.stage='product';
@@ -74,8 +74,8 @@ function scanRivhit(forceDryRun){
      let status='review';
      if(parsed?.payload&&!beforeStart&&!isDryRun){
       report.stage='webhook';
-      status=webhook(connection,{source:verified&&verifiedBody&&!parsed.review?'rivhit-gmail':'rivhit-review',gmail_message_id:record.id,...parsed.payload});
-     }else if(parsed?.payload&&!parsed.review&&verified&&verifiedBody&&!beforeStart)status='pending';
+      status=webhook(connection,{source:'rivhit-review',gmail_message_id:record.id,...parsed.payload});
+     }
      counters[status]++;
      report.stage="labels";
      if(ids)Gmail.Users.Messages.modify({addLabelIds:[ids[status==='review'?1:0]],removeLabelIds:[ids[2]]},'me',record.id);

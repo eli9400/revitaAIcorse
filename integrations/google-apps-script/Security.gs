@@ -80,3 +80,37 @@ function signedRequest(config,payload) {
  return {method:'post',contentType:'application/json',payload:body,followRedirects:false,muteHttpExceptions:true,
   headers:{'X-Rivhit-Timestamp':time,'X-Rivhit-Nonce':nonce,'X-Rivhit-Signature':signature}};
 }
+// Describes the signer's declarations only. Never used as payment evidence.
+function gmailDkimCoverage(headers) {
+ const fields=Array.isArray(headers)?headers:[];
+ const from=fields.filter(h=>String(h?.name||'').toLowerCase()==='from');
+ const domain=from.length===1?address(from[0].value).split('@')[1]:'';
+ const required=['from','subject','date','message-id','mime-version','content-type','content-transfer-encoding']
+  .filter(name=>name==='from'||name==='subject'||fields.some(h=>String(h?.name||'').toLowerCase()===name));
+ const result={signatureCount:0,alignedDomainClaims:0,fullBodyClaims:0,relevantHeaderClaims:0,eligibleCoverageClaims:0,independentlyVerified:false};
+ for(const header of fields){
+  if(String(header?.name||'').toLowerCase()!=='dkim-signature')continue;
+  result.signatureCount++;
+  if(typeof header.value!=='string'||header.value.length>8192)continue;
+  const tags=Object.create(null);
+  let malformed=false;
+  for(const part of header.value.replace(/\r?\n[ \t]+/g,' ').split(';')){
+   if(!part.trim())continue;
+   const match=part.match(/^\s*([a-z][a-z0-9_]*)\s*=\s*([\s\S]*?)\s*$/i);
+   if(!match||Object.prototype.hasOwnProperty.call(tags,match[1].toLowerCase())){malformed=true;break;}
+   tags[match[1].toLowerCase()]=match[2];
+  }
+  if(malformed)continue;
+  const aligned=!!domain&&domain===RIVHIT.sender.split('@')[1]&&tags.d?.toLowerCase()===domain;
+  const fullBody=typeof tags.bh==='string'&&!!tags.bh&&!Object.prototype.hasOwnProperty.call(tags,'l');
+  const signed=String(tags.h||'').toLowerCase().split(':').map(name=>name.trim());
+  const relevant=required.every(name=>signed.includes(name))&&required.every(name=>
+   fields.filter(h=>String(h?.name||'').toLowerCase()===name).length===1
+  );
+  if(aligned)result.alignedDomainClaims++;
+  if(fullBody)result.fullBodyClaims++;
+  if(relevant)result.relevantHeaderClaims++;
+  if(aligned&&fullBody&&relevant&&tags.b&&tags.s&&['rsa-sha256','ed25519-sha256'].includes(tags.a))result.eligibleCoverageClaims++;
+ }
+ return result;
+}

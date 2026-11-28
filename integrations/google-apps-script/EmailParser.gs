@@ -22,7 +22,7 @@ function parseRivhit(text,parseDate, diagnostics = {}, item){
  const labels={
   date:['תאריך ושעה','תאריך ושעת העסקה','תאריך ושעת עסקה','תאריך עסקה','תאריך'],email:['כתובת דוא"ל','דוא"ל','אימייל'],
   product:['תיאור פריט','תיאור הפריט'],quantity:['כמות'],amount:['סכום שחויב','סכום לחיוב'],
-  currency:['מטבע'],voucher:['מספר שובר','מספר השובר'],terminal:['מספר מסוף'],terminalName:['שם מסוף'],type:['סוג עסקה']
+  currency:['מטבע'],voucher:['מספר שובר','מספר השובר'],terminal:['מספר מסוף'],terminalName:['שם מסוף'],type:['סוג עסקה'],paymentStatus:['סטטוס עסקה','סטטוס העסקה','מצב עסקה','מצב העסקה','סטטוס תשלום','מצב תשלום','תוצאת עסקה','תוצאת העסקה']
  };
  const aliases=Object.fromEntries(Object.entries(labels).flatMap(([field,names])=>names.map(name=>[name,field])));
  const data=item?{product:item.product,quantity:item.quantity}:{};
@@ -46,13 +46,16 @@ function parseRivhit(text,parseDate, diagnostics = {}, item){
  diagnostics.invalid=Object.entries({amount:amount!==null,date:!!timestamp,email:/^\S+@[^\s@]+\.[^\s@]+$/.test(data.email),voucher:/^\d{1,24}$/.test(data.voucher),terminal:/^\d{1,20}$/.test(data.terminal)}).filter(([,ok])=>!ok).map(([field])=>field);
  if(diagnostics.invalid.length){diagnostics.code='DETAILS_FORMAT_INVALID';return {review:true};}
  const n=amount;
- const positive=['חיוב','עסקת חיוב','רגילה','עסקה רגילה'].includes(data.type);
- diagnostics.matches={type:positive,quantity:data.quantity==='1',terminalName:data.terminalName===normalize(RIVHIT.terminalName),amount:n===RIVHIT.amount,currency:currency==='ILS',product:data.product===RIVHIT.product,terminal:data.terminal===RIVHIT.terminal};
+ const chargeType=['אשראי רגיל','חיוב','עסקת חיוב','רגילה','עסקה רגילה'].includes(data.type);
+ const failure=/כישלון|נכשל|נדח|סירוב|סורב|זיכוי|ביטול|בוטל|ממתינ|בהמתנה|לא הושלמ|לא אושר|לא בוצע|החזר|זכות|שגיאה/;
+ const blocked=failure.test(data.type||'')||failure.test(data.paymentStatus||'');
+ diagnostics.paymentEvidence=blocked?'NEGATIVE_EMAIL_STATUS':data.paymentStatus?'EMAIL_STATUS_ONLY':'NO_PROVIDER_CONFIRMATION';
+ diagnostics.matches={type:chargeType,quantity:data.quantity==='1',terminalName:data.terminalName===normalize(RIVHIT.terminalName),amount:n===RIVHIT.amount,currency:currency==='ILS',product:data.product===RIVHIT.product,terminal:data.terminal===RIVHIT.terminal};
  if(item){diagnostics.matches.price=rivhitAgorot(item.price)===n;diagnostics.matches.lineTotal=rivhitAgorot(item.lineTotal)===n;}
  const detailsValid=Object.keys(diagnostics.matches).filter(key=>key!=='type').every(key=>diagnostics.matches[key]);
- const review=!detailsValid||!positive;
- diagnostics.code=!detailsValid?'DETAILS_MISMATCH':!positive?'DETAILS_TRANSACTION_TYPE_UNVERIFIED':'DETAILS_VERIFIED';
- return {review,detailsValid,
+ diagnostics.code=blocked?'DETAILS_NON_SUCCESS_STATUS':!detailsValid?'DETAILS_MISMATCH':!chargeType?'DETAILS_TRANSACTION_TYPE_UNVERIFIED':'DETAILS_PAYMENT_STATUS_UNVERIFIED';
+ if(blocked)return {review:true,detailsValid};
+ return {review:true,detailsValid,
   payload:{voucher_number:data.voucher,terminal_number:data.terminal,transaction_timestamp:timestamp,customer_email:data.email.toLowerCase(),product_name:data.product,amount_agorot:n,currency}};
 }
 function parseRivhitDate(value){

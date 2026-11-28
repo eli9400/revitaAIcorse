@@ -11,7 +11,7 @@ function runSyntheticTests(){
  expect(gmailAuthentic([...header,{name:'Authentication-Results',value:header[1].value}]),false);
  const fixture=['סיכום פרטי עסקה','תאריך ושעה: 28/11/2026 11:30','כתובת דוא״ל: learner@example.test','תיאור פריט: '+RIVHIT.product,'כמות: 1','סכום שחויב: 50.00','מטבע: ש״ח','מספר שובר: 12','מספר מסוף: '+RIVHIT.terminal,'שם מסוף: '+RIVHIT.terminalName,'סוג עסקה: חיוב'].join('\n');
  const date=()=>new Date('2026-11-28T09:30:00Z').toISOString();
- expect(parseRivhit(fixture,date).review,false);
+ expect(parseRivhit(fixture,date).review,true);
  expect(parseRivhit(fixture.replace('50.00','49.99'),date).review,true);
  expect(parseRivhit(fixture.replace('2363256','9999999'),date).review,true);
  expect(parseRivhit(fixture.replace('ש״ח','USD'),date).review,true);
