@@ -23,7 +23,7 @@ function scanRivhit(forceDryRun){
   const connection=isDryRun?null:settings();
   const ids=isDryRun?null:labelIds();
   let token;
-  const counters={matched:0,pending:0,review:0,duplicate:0,error:0,exactSubject:0,authenticatedSource:0,courseCandidate:0,validPaymentDetails:0};
+  const counters={matched:0,pending:0,review:0,duplicate:0,error:0,exactSubject:0,authenticatedSource:0,courseCandidate:0,validPaymentDetails:0,wouldApprove:0};
   const start=Date.now();
   const deadline=start+40000;
   const query='from:'+RIVHIT.sender+' subject:"'+RIVHIT.subject+'" after:'+(Math.floor(config.start/1000)-1)+(isDryRun&&config.dryRunEnd?' before:'+Math.ceil(config.dryRunEnd/1000):'')+(isDryRun?'':' -label:RevitaAI/Processed -label:RevitaAI/Review');
@@ -47,7 +47,7 @@ function scanRivhit(forceDryRun){
 
      if(isDryRun) report.authentication.dkimCoverage=gmailDkimCoverage(headers);
      let raw;
-     if(isDryRun&&config.url&&config.secret&&Number.isSafeInteger(meta.sizeEstimate)&&meta.sizeEstimate>0&&meta.sizeEstimate<=262500){
+     if(config.url&&config.secret&&Number.isSafeInteger(meta.sizeEstimate)&&meta.sizeEstimate>0&&meta.sizeEstimate<=262500){
       try {raw=gmailRestMessage(record.id,{format:"raw"},deadline);}
       catch {report.authentication.dkim={verified:false,code:"DKIM_RAW_READ_FAILED"};}
       if(raw)report.authentication.dkim=verifyRivhitRaw(config,raw.raw);
@@ -86,12 +86,17 @@ function scanRivhit(forceDryRun){
      if(!candidate?.payload&&!candidate?.structured){report.transaction.plain={};parsed=parseRivhit(plain,parseRivhitDate,report.transaction.plain)||candidate;}
      if(parsed?.detailsValid)counters.validPaymentDetails++;
      const beforeStart=parsed?.payload&&Date.parse(parsed.payload.transaction_timestamp)<config.start;
+     const emailApproved=applyRivhitEmailPolicy(parsed,report.transaction.html,dkimVerified,beforeStart);
      let status='review';
+     if(isDryRun&&emailApproved){
+      counters.wouldApprove++;
+      status=null;
+     }
      if(parsed?.payload&&!beforeStart&&!isDryRun){
       report.stage='webhook';
-      status=webhook(connection,{source:'rivhit-review',gmail_message_id:record.id,...parsed.payload});
+      status=webhook(connection,{source:emailApproved?'rivhit-gmail':'rivhit-review',gmail_message_id:record.id,...parsed.payload});
      }
-     counters[status]++;
+     if(status)counters[status]++;
      report.stage="labels";
      if(ids)Gmail.Users.Messages.modify({addLabelIds:[ids[status==='review'?1:0]],removeLabelIds:[ids[2]]},'me',record.id);
      report.stage="complete";

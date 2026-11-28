@@ -681,6 +681,7 @@ test("Rivhit HTML reads a nested item table by column and rejects additional lin
     "</table>";
   const context = createContext({
     single: markup(line),
+    confirmedTemplate: markup(line) + "<p>סוג עסקה: אשראי רגיל</p>",
     extra: markup(line + line),
     conflict: markup(
       line.replace(
@@ -698,10 +699,36 @@ test("Rivhit HTML reads a nested item table by column and rejects additional lin
     `
     const date=()=> "2026-11-23T09:30:00Z";
     const run=html=>{const diagnostics={};return {parsed:parseRivhitHtml(html,date,diagnostics),diagnostics};};
-    ({old:(()=>{const d={};parseRivhit(htmlText(single),date,d);return d;})(),single:run(single),extra:run(extra),conflict:run(conflict)})
+    const policy=(html,verified,beforeStart=false)=>{
+      const {parsed,diagnostics}=run(html);
+      return {approved:applyRivhitEmailPolicy(parsed,diagnostics,verified,beforeStart),diagnostics};
+    };
+    ({old:(()=>{const d={};parseRivhit(htmlText(single),date,d);return d;})(),single:run(single),extra:run(extra),conflict:run(conflict),
+      approved:policy(confirmedTemplate,true),unverified:policy(confirmedTemplate,false),
+      early:policy(confirmedTemplate,true,true),wrongPrice:policy(conflict+"<p>סוג עסקה: אשראי רגיל</p>",true),
+      amountDue:policy(confirmedTemplate.replace("סכום שחויב","סכום לחיוב"),true),
+      negative:["נכשלה","זיכוי","בוטלה","ממתינה","לא הושלמה","ערך לא מוכר"].map(status=>policy(confirmedTemplate+"<p>סטטוס עסקה: "+status+"</p>",true)),
+      cancellationNotice:policy(confirmedTemplate+"<p>העסקה בוטלה</p>",true)
+    })
   `,
     context,
   );
+  expect(result.approved).toMatchObject({
+    approved: true,
+    diagnostics: {
+      code: "DETAILS_PAYMENT_EMAIL_ACCEPTED",
+      paymentEvidence: "DKIM_VERIFIED_RIVHIT_RECEIPT",
+    },
+  });
+  for (const entry of [
+    result.unverified,
+    result.early,
+    result.wrongPrice,
+    result.amountDue,
+    ...result.negative,
+    result.cancellationNotice,
+  ])
+    expect(entry.approved).toBe(false);
   expect(result.old).toMatchObject({
     code: "DETAILS_AMBIGUOUS",
     field: "product",
@@ -743,7 +770,7 @@ test("Rivhit HTML reads a nested item table by column and rejects additional lin
   });
 });
 
-test("regular credit is a payment method and neither email status nor claimed DKIM proves payment", async () => {
+test("regular credit with only a claimed DKIM signature stays in review", async () => {
   const text = [
     "סיכום פרטי עסקה",
     "תאריך: 23/11/2026 09:30",

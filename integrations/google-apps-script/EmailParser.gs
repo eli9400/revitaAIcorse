@@ -25,17 +25,21 @@ function parseRivhit(text,parseDate, diagnostics = {}, item){
   currency:['מטבע'],voucher:['מספר שובר','מספר השובר'],terminal:['מספר מסוף'],terminalName:['שם מסוף'],type:['סוג עסקה'],paymentStatus:['סטטוס עסקה','סטטוס העסקה','מצב עסקה','מצב העסקה','סטטוס תשלום','מצב תשלום','תוצאת עסקה','תוצאת העסקה']
  };
  const aliases=Object.fromEntries(Object.entries(labels).flatMap(([field,names])=>names.map(name=>[name,field])));
+ const chargedAmountLabels=new Set(['סכום שחויב']);
+ let chargedAmount=false;
  const data=item?{product:item.product,quantity:item.quantity}:{};
  const counts=diagnostics.candidates=item?{product:1,quantity:1,price:1,lineTotal:1}:{};
  for(let i=0;i<rows.length;i++){
   const line=rows[i];
   const m=line.match(/^(.+?)[ ]*[:：][ ]*(.*)$/);
-  const key=aliases[m?.[1]||line];
+  const label=m?.[1]||line;
+  const key=aliases[label];
   if(!key||item&&(key==="product"||key==="quantity"))continue;
   counts[key]=(counts[key]||0)+1;
   const value=m?.[2]||rows[i+1];
   if(!value||aliases[value]||data[key]&&data[key]!==value){diagnostics.code='DETAILS_AMBIGUOUS';diagnostics.field=key;diagnostics.reason=data[key]&&data[key]!==value&&!aliases[value]?'CONFLICTING_CANDIDATES':'LABEL_WITHOUT_VALUE';return {review:true};}
   data[key]=value;
+  if(key==='amount'&&chargedAmountLabels.has(label))chargedAmount=true;
   if(!m?.[2])i++;
  }
  diagnostics.missing=['date','email','product','amount','currency','voucher','terminal','quantity','terminalName'].filter(k=>!data[k]);
@@ -48,14 +52,17 @@ function parseRivhit(text,parseDate, diagnostics = {}, item){
  const n=amount;
  const chargeType=['אשראי רגיל','חיוב','עסקת חיוב','רגילה','עסקה רגילה'].includes(data.type);
  const failure=/כישלון|נכשל|נדח|סירוב|סורב|זיכוי|ביטול|בוטל|ממתינ|בהמתנה|לא הושלמ|לא אושר|לא בוצע|החזר|זכות|שגיאה/;
- const blocked=failure.test(data.type||'')||failure.test(data.paymentStatus||'');
+ const blocked=failure.test(data.type||'')||failure.test(data.paymentStatus||'')||
+  rows.some(row=>/^(?:(?:העסקה|החיוב|התשלום|הסליקה|עסקה)\s+)(?:נכשל|נדח|בוטל|ממתינ|בהמתנה|לא הושלמ|לא אושר|לא בוצע|זוכ)/.test(row));
+ const knownStatus=!data.paymentStatus||['הצלחה','הצליח','הצליחה','בוצעה','בוצע','אושרה','אושר','הושלמה','הושלם','עסקה בוצעה בהצלחה','עסקה אושרה'].includes(data.paymentStatus);
+ const matchesTemplate=!!item&&chargedAmount&&knownStatus;
  diagnostics.paymentEvidence=blocked?'NEGATIVE_EMAIL_STATUS':data.paymentStatus?'EMAIL_STATUS_ONLY':'NO_PROVIDER_CONFIRMATION';
  diagnostics.matches={type:chargeType,quantity:data.quantity==='1',terminalName:data.terminalName===normalize(RIVHIT.terminalName),amount:n===RIVHIT.amount,currency:currency==='ILS',product:data.product===RIVHIT.product,terminal:data.terminal===RIVHIT.terminal};
  if(item){diagnostics.matches.price=rivhitAgorot(item.price)===n;diagnostics.matches.lineTotal=rivhitAgorot(item.lineTotal)===n;}
  const detailsValid=Object.keys(diagnostics.matches).filter(key=>key!=='type').every(key=>diagnostics.matches[key]);
  diagnostics.code=blocked?'DETAILS_NON_SUCCESS_STATUS':!detailsValid?'DETAILS_MISMATCH':!chargeType?'DETAILS_TRANSACTION_TYPE_UNVERIFIED':'DETAILS_PAYMENT_STATUS_UNVERIFIED';
  if(blocked)return {review:true,detailsValid};
- return {review:true,detailsValid,
+ return {review:true,detailsValid,emailApprovalCandidate:detailsValid&&chargeType&&matchesTemplate,
   payload:{voucher_number:data.voucher,terminal_number:data.terminal,transaction_timestamp:timestamp,customer_email:data.email.toLowerCase(),product_name:data.product,amount_agorot:n,currency}};
 }
 function parseRivhitDate(value){
@@ -71,4 +78,11 @@ function parseRivhitDate(value){
   if([-3600000,3600000].some(t=>Utilities.formatDate(new Date(date.getTime()+t),zone,pattern)===normalized))return null;
   return date.toISOString();
  }catch{return null;}
+}
+
+function applyRivhitEmailPolicy(parsed,diagnostics,dkimVerified,beforeStart){
+ if(dkimVerified!==true||!parsed?.emailApprovalCandidate||beforeStart)return false;
+ diagnostics.paymentEvidence='DKIM_VERIFIED_RIVHIT_RECEIPT';
+ diagnostics.code='DETAILS_PAYMENT_EMAIL_ACCEPTED';
+ return true;
 }
