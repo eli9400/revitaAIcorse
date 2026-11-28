@@ -313,3 +313,72 @@ test("Gmail reports safe relative positions but rejects upstream and duplicate r
   });
   expect(JSON.stringify(results)).not.toContain("private-fixture");
 });
+
+test("raw Gmail fallback decodes bounded multipart body without trusting raw auth or forwarding attachments", async () => {
+  const marker = "synthetic-private-text";
+  const body = [
+    "Content-Type: multipart/mixed; boundary=fixture",
+    "",
+    "--fixture",
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: quoted-printable",
+    "",
+    "hello=20" + marker,
+    "--fixture",
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Disposition: attachment",
+    "",
+    "<b>attached</b>",
+    "--fixture--",
+  ].join("\r\n");
+  const raw = Buffer.from(body).toString("base64url");
+  const context = createContext({
+    raw,
+    Utilities: {
+      base64DecodeWebSafe: (s: string) =>
+        Array.from(Buffer.from(s, "base64url")),
+      newBlob: (bytes: number[]) => ({
+        getDataAsString: (charset: string) =>
+          Buffer.from(bytes).toString(
+            charset.toLowerCase() === "iso-8859-1" ? "latin1" : "utf8",
+          ),
+      }),
+    },
+  });
+  for (const file of ["RawMime", "Mime", "Config", "Security"])
+    runInContext(
+      await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
+      context,
+    );
+  const result = runInContext(
+    `
+    const d={}, rejected={}, empty={};
+    messageBodies({mimeType:"text/plain",body:{size:100}},empty);
+    const decoded=rawMessageBodies(()=>({raw}),200,d);
+    rawMessageBodies(()=>{throw new Error("unexpected read");},999999,rejected);
+    const from={name:"From",value:RIVHIT.sender};
+    const ingress={name:"Received",value:"from relay.example.test by mx.google.com with ESMTPS id fixture"};
+    const google={name:"Authentication-Results",value:"mx.google.com; spf=pass smtp.mailfrom=rivhit.co.il; dkim=pass header.i=@rivhit.co.il; dmarc=pass header.from=rivhit.co.il"};
+    const upstream={name:"Authentication-Results",value:"relay.example.test; spf=pass"};
+    const auth={}, forged={};
+    const eligible=gmailAuthentic([from,ingress,google,upstream],auth);
+    const extraHop={name:"Received",value:"from sender.example.test by relay.example.test with SMTP"};
+    const spoofed=gmailAuthentic([from,ingress,extraHop,google],forged);
+    ({decoded,d,rejected,empty,eligible,auth,spoofed,forged})
+  `,
+    context,
+  );
+  expect(result.decoded.plain).toContain("hello " + marker);
+  expect(result.decoded.html).toBe("");
+  expect(result.d).toMatchObject({
+    fallbackMethod: "gmail-api-raw",
+    fallbackDecoded: true,
+    fallbackCode: "RAW_BODY_DECODED",
+  });
+  expect(JSON.stringify(result.d)).not.toContain(marker);
+  expect(result.empty.missingInlineData).toBe(1);
+  expect(result.rejected.fallbackCode).toBe("RAW_SIZE_UNSAFE");
+  expect(result.eligible).toBe(false);
+  expect(result.auth.rejectionReason).toBe("GOOGLE_PROVENANCE_AMBIGUOUS");
+  expect(result.spoofed).toBe(false);
+});

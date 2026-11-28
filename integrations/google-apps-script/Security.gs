@@ -56,9 +56,10 @@ function gmailAuthentic(headers, diagnostics = {}) {
  if (!diagnostics.trustedResults) {
   diagnostics.rejectionReason = !allAuth.length?'NO_AUTH_RESULTS':!googleAuth.length?'GOOGLE_AUTHSERV_MISSING':
    googleAuth.length>1?'DUPLICATE_GOOGLE_RESULTS':!auth.length?'NO_RESULTS_IN_INGRESS_BLOCK':
-   auth.length>1?'MULTIPLE_RESULTS_IN_INGRESS_BLOCK':'GOOGLE_RESULTS_OUTSIDE_INGRESS_BLOCK';
+   auth.length>1?'GOOGLE_PROVENANCE_AMBIGUOUS':'GOOGLE_RESULTS_OUTSIDE_INGRESS_BLOCK';
   return fail('AUTH_RESULTS_UNTRUSTED');
  }
+ // A second result inside this block has no authenticated issuer binding. Raw headers do not resolve that ambiguity.
  const clauses = auth[0].value.toLowerCase().split(';').slice(1).map(v => v.trim());
  const has = (method, key) => clauses.some(v => v.startsWith(method + '=pass ') &&
   new RegExp('(?:^|\\s)' + key + '=(?:[a-z0-9._%+\\-]*@)?rivhit\\.co\\.il(?=\\s|$)').test(v));

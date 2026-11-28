@@ -46,7 +46,16 @@ function scanRivhit(forceDryRun){
      if(verified)counters.authenticatedSource++;
      report.stage="mime";
      report.mime={};
-     const bodies=messageBodies(meta.payload,report.mime,id=>Gmail.Users.Messages.Attachments.get("me",record.id,id));
+     let bodies=messageBodies(meta.payload,report.mime,id=>Gmail.Users.Messages.Attachments.get("me",record.id,id));
+     report.mime.method="gmail-api-full";
+     if(!bodies.html&&!bodies.plain){
+      bodies=rawMessageBodies(()=>Gmail.Users.Messages.get("me",record.id,{format:"raw"}),meta.sizeEstimate,report.mime);
+      if(report.mime.fallbackDecoded)report.mime.method="gmail-api-raw";
+     }
+     report.mime.bodyDecoded=!!(bodies.html||bodies.plain);
+     report.mime.plainLength=bodies.plain.length;
+     report.mime.htmlLength=bodies.html.length;
+     const verifiedBody=report.mime.complete&&report.mime.method==="gmail-api-full";
      const html=htmlText(bodies.html);
      const plain=bodies.plain;
      report.stage='product';
@@ -63,8 +72,8 @@ function scanRivhit(forceDryRun){
      let status='review';
      if(parsed?.payload&&!beforeStart&&!isDryRun){
       report.stage='webhook';
-      status=webhook(connection,{source:verified&&report.mime.complete&&!parsed.review?'rivhit-gmail':'rivhit-review',gmail_message_id:record.id,...parsed.payload});
-     }else if(parsed?.payload&&!parsed.review&&verified&&report.mime.complete&&!beforeStart)status='pending';
+      status=webhook(connection,{source:verified&&verifiedBody&&!parsed.review?'rivhit-gmail':'rivhit-review',gmail_message_id:record.id,...parsed.payload});
+     }else if(parsed?.payload&&!parsed.review&&verified&&verifiedBody&&!beforeStart)status='pending';
      counters[status]++;
      report.stage="labels";
      if(ids)Gmail.Users.Messages.modify({addLabelIds:[ids[status==='review'?1:0]],removeLabelIds:[ids[2]]},'me',record.id);
