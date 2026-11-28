@@ -66,10 +66,10 @@ function scanRivhit(forceDryRun){
      counters.courseCandidate++;
      report.stage="transaction";
      report.transaction={html:{}};
-     const candidate=parseRivhit(html,parseRivhitDate,report.transaction.html);
+     const candidate=parseRivhitHtml(bodies.html,parseRivhitDate,report.transaction.html);
      let parsed=candidate;
-     if(!candidate?.payload){report.transaction.plain={};parsed=parseRivhit(plain,parseRivhitDate,report.transaction.plain)||candidate;}
-     if(parsed?.payload&&!parsed.review)counters.validPaymentDetails++;
+     if(!candidate?.payload&&!candidate?.structured){report.transaction.plain={};parsed=parseRivhit(plain,parseRivhitDate,report.transaction.plain)||candidate;}
+     if(parsed?.detailsValid)counters.validPaymentDetails++;
      const beforeStart=parsed?.payload&&Date.parse(parsed.payload.transaction_timestamp)<config.start;
      let status='review';
      if(parsed?.payload&&!beforeStart&&!isDryRun){

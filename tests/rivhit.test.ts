@@ -180,7 +180,14 @@ test("dry run diagnoses an empty header and MIME without echoing fixture data", 
     'const gmailRestList = options => Gmail.Users.Messages.list("me", options); const gmailRestMessage = id => Gmail.Users.Messages.get("me", id); const gmailRestErrorCode = () => null;',
     context,
   );
-  for (const file of ["Config", "Code", "Mime", "EmailParser", "Security"]) {
+  for (const file of [
+    "Config",
+    "Code",
+    "Mime",
+    "EmailParser",
+    "ItemTable",
+    "Security",
+  ]) {
     runInContext(
       await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
       context,
@@ -615,6 +622,7 @@ test("REST dry run retries transient reads and sends decoded ambiguous receipts 
     "Mime",
     "RawMime",
     "EmailParser",
+    "ItemTable",
     "Security",
   ])
     runInContext(
@@ -641,4 +649,96 @@ test("REST dry run retries transient reads and sends decoded ambiguous receipts 
     mime: { transport: "gmail-rest", bodyDecoded: true, externalBodiesRead: 1 },
   });
   expect(logs.join(" ")).not.toContain("synthetic@example.test");
+});
+
+test("Rivhit HTML reads a nested item table by column and rejects additional lines", async () => {
+  const fields = [
+    ["תאריך ושעה", "23/11/2026 11:30"],
+    ["שם פרטי", "Synthetic"],
+    ["שם משפחה", "Fixture"],
+    ["כתובת דוא&quot;ל", "buyer@example.test"],
+    ["סכום שחויב", "50.00"],
+    ["מטבע", "ש&quot;ח"],
+    ["מספר שובר", "72"],
+    ["מספר מסוף", "2363256"],
+    ["שם מסוף", "עצמאי שכיר בע&quot;מ"],
+  ]
+    .map(
+      ([label, value]) =>
+        "<tr><td>" + label + "</td><td>" + value + "</td></tr>",
+    )
+    .join("");
+  const header =
+    "<tr><td>תיאור פריט</td><td>כמות</td><td>מחיר</td><td>סה&quot;כ לשורה</td></tr>";
+  const line =
+    "<tr><td><span>בונים&nbsp;בית</span> <bdi>ברוויט עם &#x200f;AI</bdi></td><td>1</td><td>50.00</td><td>50.00</td></tr>";
+  const markup = (rows: string) =>
+    "<h1>סיכום פרטי עסקה</h1><table dir='rtl'><tr><td><table>" +
+    header +
+    rows +
+    "</table></td></tr>" +
+    fields +
+    "</table>";
+  const context = createContext({
+    single: markup(line),
+    extra: markup(line + line),
+    conflict: markup(
+      line.replace(
+        "<td>50.00</td><td>50.00</td>",
+        "<td>51.00</td><td>50.00</td>",
+      ),
+    ),
+  });
+  for (const file of ["Config", "EmailParser", "ItemTable"])
+    runInContext(
+      await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
+      context,
+    );
+  const result = runInContext(
+    `
+    const date=()=> "2026-11-23T09:30:00Z";
+    const run=html=>{const diagnostics={};return {parsed:parseRivhitHtml(html,date,diagnostics),diagnostics};};
+    ({old:(()=>{const d={};parseRivhit(htmlText(single),date,d);return d;})(),single:run(single),extra:run(extra),conflict:run(conflict)})
+  `,
+    context,
+  );
+  expect(result.old).toMatchObject({
+    code: "DETAILS_AMBIGUOUS",
+    field: "product",
+    reason: "LABEL_WITHOUT_VALUE",
+  });
+  expect(result.single.parsed).toMatchObject({
+    review: true,
+    detailsValid: true,
+    payload: {
+      customer_email: "buyer@example.test",
+      product_name: "בונים בית ברוויט עם AI",
+      amount_agorot: 5000,
+      terminal_number: "2363256",
+      voucher_number: "72",
+      currency: "ILS",
+      transaction_timestamp: "2026-11-23T09:30:00Z",
+    },
+  });
+  expect(result.single.diagnostics).toMatchObject({
+    code: "DETAILS_TRANSACTION_TYPE_UNVERIFIED",
+    itemTable: { headerCount: 1, itemRows: 1 },
+    candidates: { product: 1, quantity: 1, email: 1 },
+  });
+  expect(JSON.stringify(result.single.diagnostics)).not.toContain(
+    "buyer@example.test",
+  );
+  expect(result.extra).toMatchObject({
+    parsed: { review: true },
+    diagnostics: {
+      code: "DETAILS_ITEM_TABLE_AMBIGUOUS",
+      reason: "MULTIPLE_ITEM_ROWS",
+      candidates: { product: 2 },
+    },
+  });
+  expect(result.extra.parsed.payload).toBeUndefined();
+  expect(result.conflict).toMatchObject({
+    parsed: { review: true, detailsValid: false },
+    diagnostics: { matches: { price: false, lineTotal: true } },
+  });
 });
