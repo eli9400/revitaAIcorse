@@ -27,7 +27,7 @@ export default function Checkout() {
     queryKey: ["rivhit-order", user?.id, order],
     enabled: !!db,
     refetchInterval: (q) =>
-      order && q.state.data?.status === "pending" && Date.now() < deadline
+      q.state.data?.status === "pending" && Date.now() < deadline
         ? 5000
         : false,
     queryFn: async () => {
@@ -66,7 +66,10 @@ export default function Checkout() {
       const r = await db.rpc("open_rivhit_order", { target_course: courseId });
       if (r.error || !r.data) throw Error();
       setDeadline(Date.now() + 120000);
-      navigate("/checkout?order=" + r.data);
+      navigate("/checkout?order=" + encodeURIComponent(r.data), {
+        replace: true,
+      });
+      window.location.assign(paymentUrl);
     } catch {
       setError("פתיחת ההזמנה נכשלה. אפשר לבדוק הזמנה קיימת או לנסות שוב.");
     } finally {
@@ -114,13 +117,8 @@ export default function Checkout() {
               בלי לשלם שוב.
             </p>
             <div className="actions">
-              <a
-                className="button primary"
-                href={paymentUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                פתיחת דף הסליקה בלשונית חדשה
+              <a className="button primary" href={paymentUrl}>
+                המשך לתשלום ב־iCredit
               </a>
               <button
                 className="button ghost"
@@ -157,13 +155,22 @@ export default function Checkout() {
               }}
             >
               {!demo && (
-                <p>
-                  תשלום חד־פעמי · <Link to="/legal/terms">תנאי שימוש</Link> ·{" "}
-                  <Link to="/legal/cancellations">מדיניות ביטולים</Link>
-                </p>
+                <div className="stack">
+                  <p>
+                    בדף הסליקה יש להשתמש בכתובת החשבון <bdi>{user?.email}</bdi>.
+                  </p>
+                  <p>
+                    תשלום חד־פעמי · <Link to="/legal/terms">תנאי שימוש</Link> ·{" "}
+                    <Link to="/legal/cancellations">מדיניות ביטולים</Link>
+                  </p>
+                </div>
               )}
               <button className="button primary" disabled={busy}>
-                {demo ? "אישור עסקת הדגמה" : "פתיחת הזמנה"}
+                {demo
+                  ? "אישור עסקת הדגמה"
+                  : busy
+                    ? "מעבירים לסליקה…"
+                    : "המשך לתשלום ב־iCredit"}
               </button>
             </form>
           )}
