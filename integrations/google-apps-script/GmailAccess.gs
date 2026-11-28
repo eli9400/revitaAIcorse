@@ -60,14 +60,6 @@ function gmailAccessProbe(read) {
 }
 
 function gmailAccessRestProbe(messageId,options) {
- try {
-  const url='https://gmail.googleapis.com/gmail/v1/users/me/messages/'+encodeURIComponent(messageId)+
-   '?format='+encodeURIComponent(options.format)+(options.fields?'&fields='+encodeURIComponent(options.fields):'');
-  const response=UrlFetchApp.fetch(url,{
-   headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true,
-  });
-  const status=response.getResponseCode();
-  if(status!==200)return {success:false,code:'GMAIL_HTTP_'+status};
-  return gmailAccessProbe(()=>JSON.parse(response.getContentText()));
- } catch {return {success:false,code:'GMAIL_REST_READ_FAILED'};}
+ try {const value=gmailRestMessage(messageId,options);return gmailAccessProbe(()=>value);}
+ catch(error) {return {success:false,code:gmailRestErrorCode(error)||'GMAIL_REST_READ_FAILED'};}
 }

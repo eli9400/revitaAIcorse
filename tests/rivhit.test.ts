@@ -92,6 +92,10 @@ test("historical Apps Script dry run reads a bounded window without labels or po
       },
     },
   });
+  runInContext(
+    'const gmailRestList = options => Gmail.Users.Messages.list("me", options); const gmailRestMessage = id => Gmail.Users.Messages.get("me", id);',
+    context,
+  );
   for (const f of ["Config", "Code", "Mime"]) {
     runInContext(
       await readFile("integrations/google-apps-script/" + f + ".gs", "utf8"),
@@ -172,6 +176,10 @@ test("dry run diagnoses an empty header and MIME without echoing fixture data", 
     headers,
     privateMarker,
   });
+  runInContext(
+    'const gmailRestList = options => Gmail.Users.Messages.list("me", options); const gmailRestMessage = id => Gmail.Users.Messages.get("me", id); const gmailRestErrorCode = () => null;',
+    context,
+  );
   for (const file of ["Config", "Code", "Mime", "EmailParser", "Security"]) {
     runInContext(
       await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
@@ -457,7 +465,7 @@ test("Gmail access diagnostics compare masked and unmasked requests without logg
       },
     },
   });
-  for (const file of ["Config", "GmailAccess"])
+  for (const file of ["Config", "GmailAccess", "GmailRest"])
     runInContext(
       await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
       context,
@@ -500,4 +508,137 @@ test("Gmail access diagnostics compare masked and unmasked requests without logg
   });
   expect(logs).toHaveLength(1);
   expect(logs[0]).not.toContain(privateValue);
+});
+
+test("REST dry run retries transient reads and sends decoded ambiguous receipts to review", async () => {
+  const logs: string[] = [];
+  const calls: string[] = [];
+  const delays: number[] = [];
+  const syntheticBody = [
+    "סיכום פרטי עסקה",
+    "תאריך ושעה: 23/11/2026 11:30",
+    "כתובת דוא״ל: synthetic@example.test",
+    "תיאור פריט: בונים בית ברוויט עם AI",
+    "כמות: 1",
+    "סכום שחויב: 50.00",
+    "מטבע: ש״ח",
+    "מספר שובר: 12",
+    "מספר מסוף: 2363256",
+    "שם מסוף: עצמאי שכיר בע״מ",
+    "סוג עסקה: חיוב",
+  ].join("\n");
+  const msg = {
+    internalDate: Date.parse("2026-11-23T11:00:00+02:00"),
+    payload: {
+      mimeType: "multipart/alternative",
+      headers: [
+        { name: "Subject", value: "פרטי עסקה שבוצעה" },
+        { name: "From", value: "donotreply@rivhit.co.il" },
+        {
+          name: "Received",
+          value:
+            "from relay.example.test by mx.google.com with ESMTPS id fixture",
+        },
+        {
+          name: "Authentication-Results",
+          value:
+            "mx.google.com; spf=pass smtp.mailfrom=rivhit.co.il; dkim=pass header.i=@rivhit.co.il; dmarc=pass header.from=rivhit.co.il",
+        },
+        {
+          name: "Authentication-Results",
+          value: "relay.example.test; spf=pass",
+        },
+      ],
+      parts: [
+        {
+          mimeType: "text/plain",
+          body: {
+            attachmentId: "body",
+            size: Buffer.byteLength(syntheticBody),
+          },
+        },
+      ],
+    },
+  };
+  const context = createContext({
+    console: { log: (record: string) => logs.push(record) },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (key: string) =>
+          key === "RIVHIT_START_AT" ? "2026-11-23T00:00:00+02:00" : null,
+      }),
+    },
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => true,
+        releaseLock: () => undefined,
+      }),
+    },
+    ScriptApp: { getOAuthToken: () => "synthetic-token" },
+    Utilities: {
+      sleep: (ms: number) => delays.push(ms),
+      base64DecodeWebSafe: (value: string) => Buffer.from(value, "base64url"),
+      newBlob: (value: Buffer) => ({
+        getDataAsString: () => value.toString("utf8"),
+      }),
+    },
+    UrlFetchApp: {
+      fetch: (
+        url: string,
+        options: { followRedirects: boolean; method?: string },
+      ) => {
+        const u = new URL(url);
+        if (
+          u.hostname !== "gmail.googleapis.com" ||
+          options.followRedirects ||
+          options.method
+        )
+          throw new Error("Unexpected call");
+        calls.push(u.pathname + u.search);
+        if (calls.length === 1) return { getResponseCode: () => 503 };
+        const response = u.pathname.endsWith("/attachments/body")
+          ? { data: Buffer.from(syntheticBody).toString("base64url") }
+          : u.searchParams.get("format") === "full"
+            ? msg
+            : { messages: [{ id: "synthetic-id" }] };
+        return {
+          getResponseCode: () => 200,
+          getContentText: () => JSON.stringify(response),
+        };
+      },
+    },
+  });
+  for (const file of [
+    "Config",
+    "GmailRest",
+    "Code",
+    "Mime",
+    "RawMime",
+    "EmailParser",
+    "Security",
+  ])
+    runInContext(
+      await readFile("integrations/google-apps-script/" + file + ".gs", "utf8"),
+      context,
+    );
+  runInContext("parseRivhitDate = () => '2026-11-23T09:30:00Z';", context);
+  expect(runInContext("dryRun()", context)).toMatchObject({
+    review: 1,
+    pending: 0,
+    matched: 0,
+    authenticatedSource: 0,
+    courseCandidate: 1,
+    validPaymentDetails: 1,
+    error: 0,
+  });
+  expect(delays).toEqual([1000]);
+  expect(calls.slice(2)).toEqual([
+    "/gmail/v1/users/me/messages/synthetic-id?format=full",
+    "/gmail/v1/users/me/messages/synthetic-id/attachments/body",
+  ]);
+  expect(JSON.parse(logs[0])).toMatchObject({
+    authentication: { rejectionReason: "GOOGLE_PROVENANCE_AMBIGUOUS" },
+    mime: { transport: "gmail-rest", bodyDecoded: true, externalBodiesRead: 1 },
+  });
+  expect(logs.join(" ")).not.toContain("synthetic@example.test");
 });

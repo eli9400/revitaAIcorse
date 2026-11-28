@@ -11,7 +11,7 @@ function safeScanError(error, stage) {
   authentication:'AUTH_CHECK_FAILED',mime:'MIME_PROCESSING_FAILED',product:'PRODUCT_CHECK_FAILED',
   transaction:'DETAILS_PARSE_FAILED',webhook:'WEBHOOK_REQUEST_FAILED',labels:'GMAIL_LABEL_UPDATE_FAILED',
   messageList:'GMAIL_SEARCH_FAILED',configuration:'SCAN_CONFIGURATION_FAILED'};
- return {stage,type,code:codes[stage]||'SCAN_FAILED'};
+ return {stage,type,code:gmailRestErrorCode(error)||codes[stage]||'SCAN_FAILED'};
 }
 function scanRivhit(forceDryRun){
  const lock=LockService.getScriptLock();
@@ -25,15 +25,16 @@ function scanRivhit(forceDryRun){
   let token;
   const counters={matched:0,pending:0,review:0,duplicate:0,error:0,exactSubject:0,authenticatedSource:0,courseCandidate:0,validPaymentDetails:0};
   const start=Date.now();
+  const deadline=start+40000;
   const query='from:'+RIVHIT.sender+' subject:"'+RIVHIT.subject+'" after:'+(Math.floor(config.start/1000)-1)+(isDryRun&&config.dryRunEnd?' before:'+Math.ceil(config.dryRunEnd/1000):'')+(isDryRun?'':' -label:RevitaAI/Processed -label:RevitaAI/Review');
   do {
    scanStage="messageList";
-   const page=Gmail.Users.Messages.list('me',{q:query,maxResults:30,pageToken:token});
+   const page=gmailRestList({q:query,maxResults:30,pageToken:token},deadline);
    for(const record of page.messages||[]){
     if(Date.now()-start>40000)break;
     const report={stage:"messageFetch"};
     try{
-     const meta=Gmail.Users.Messages.get('me',record.id,{format:'full'});
+     const meta=gmailRestMessage(record.id,{format:'full'},deadline);
      const received=Number(meta.internalDate);
      if(!Number.isFinite(received)||received<config.start||isDryRun&&config.dryRunEnd&&received>=config.dryRunEnd)continue;
      report.stage="subject";
@@ -46,10 +47,11 @@ function scanRivhit(forceDryRun){
      if(verified)counters.authenticatedSource++;
      report.stage="mime";
      report.mime={};
-     let bodies=messageBodies(meta.payload,report.mime,id=>Gmail.Users.Messages.Attachments.get("me",record.id,id));
+     let bodies=messageBodies(meta.payload,report.mime,id=>gmailRestAttachment(record.id,id,deadline));
+     report.mime.transport="gmail-rest";
      report.mime.method="gmail-api-full";
      if(!bodies.html&&!bodies.plain){
-      bodies=rawMessageBodies(()=>Gmail.Users.Messages.get("me",record.id,{format:"raw"}),meta.sizeEstimate,report.mime);
+      bodies=rawMessageBodies(()=>gmailRestMessage(record.id,{format:"raw"},deadline),meta.sizeEstimate,report.mime);
       if(report.mime.fallbackDecoded)report.mime.method="gmail-api-raw";
      }
      report.mime.bodyDecoded=!!(bodies.html||bodies.plain);
