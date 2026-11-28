@@ -50,7 +50,7 @@ function parseRivhit(text,parseDate, diagnostics = {}, item){
  diagnostics.invalid=Object.entries({amount:amount!==null,date:!!timestamp,email:/^\S+@[^\s@]+\.[^\s@]+$/.test(data.email),voucher:/^\d{1,24}$/.test(data.voucher),terminal:/^\d{1,20}$/.test(data.terminal)}).filter(([,ok])=>!ok).map(([field])=>field);
  if(diagnostics.invalid.length){diagnostics.code='DETAILS_FORMAT_INVALID';return {review:true};}
  const n=amount;
- const chargeType=['אשראי רגיל','חיוב','עסקת חיוב','רגילה','עסקה רגילה'].includes(data.type);
+ const chargeType=['אשראי רגיל','חיוב מיידי','חיוב','עסקת חיוב','רגילה','עסקה רגילה'].includes(data.type);
  const failure=/כישלון|נכשל|נדח|סירוב|סורב|זיכוי|ביטול|בוטל|ממתינ|בהמתנה|לא הושלמ|לא אושר|לא בוצע|החזר|זכות|שגיאה/;
  const blocked=failure.test(data.type||'')||failure.test(data.paymentStatus||'')||
   rows.some(row=>/^(?:(?:העסקה|החיוב|התשלום|הסליקה|עסקה)\s+)(?:נכשל|נדח|בוטל|ממתינ|בהמתנה|לא הושלמ|לא אושר|לא בוצע|זוכ)/.test(row));

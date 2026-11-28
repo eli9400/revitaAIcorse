@@ -750,8 +750,12 @@ test("Rivhit HTML reads a nested item table by column and rejects additional lin
       const {parsed,diagnostics}=run(html);
       return {approved:applyRivhitEmailPolicy(parsed,diagnostics,verified,beforeStart),diagnostics};
     };
+    const direct=confirmedTemplate.replace("אשראי רגיל","חיוב מיידי");
     ({old:(()=>{const d={};parseRivhit(htmlText(single),date,d);return d;})(),single:run(single),extra:run(extra),conflict:run(conflict),
-      approved:policy(confirmedTemplate,true),unverified:policy(confirmedTemplate,false),
+      approved:[policy(confirmedTemplate,true),policy(direct,true)],
+      unverified:policy(confirmedTemplate,false),unverifiedDirect:policy(direct,false),
+      cancelledDirect:policy(direct+"<p>סטטוס עסקה: בוטלה</p>",true),
+      unknownType:policy(confirmedTemplate.replace("אשראי רגיל","תשלומי קרדיט"),true),
       early:policy(confirmedTemplate,true,true),wrongPrice:policy(conflict+"<p>סוג עסקה: אשראי רגיל</p>",true),
       amountDue:policy(confirmedTemplate.replace("סכום שחויב","סכום לחיוב"),true),
       negative:["נכשלה","זיכוי","בוטלה","ממתינה","לא הושלמה","ערך לא מוכר"].map(status=>policy(confirmedTemplate+"<p>סטטוס עסקה: "+status+"</p>",true)),
@@ -760,15 +764,24 @@ test("Rivhit HTML reads a nested item table by column and rejects additional lin
   `,
     context,
   );
-  expect(result.approved).toMatchObject({
-    approved: true,
-    diagnostics: {
-      code: "DETAILS_PAYMENT_EMAIL_ACCEPTED",
-      paymentEvidence: "DKIM_VERIFIED_RIVHIT_RECEIPT",
-    },
-  });
+  for (const entry of result.approved) {
+    expect(entry).toMatchObject({
+      approved: true,
+      diagnostics: {
+        matches: { type: true },
+        code: "DETAILS_PAYMENT_EMAIL_ACCEPTED",
+        paymentEvidence: "DKIM_VERIFIED_RIVHIT_RECEIPT",
+      },
+    });
+  }
+  expect(result.unknownType.diagnostics.code).toBe(
+    "DETAILS_TRANSACTION_TYPE_UNVERIFIED",
+  );
   for (const entry of [
     result.unverified,
+    result.unverifiedDirect,
+    result.cancelledDirect,
+    result.unknownType,
     result.early,
     result.wrongPrice,
     result.amountDue,
