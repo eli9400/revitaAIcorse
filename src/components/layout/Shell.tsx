@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../ui/Button";
 import { Box, LogOut, Menu, UserRound, X } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { getLanding, defaults, courseId, demo } from "../../services/data";
@@ -87,6 +87,11 @@ export function Header() {
             >
               {user ? "אזור הלמידה" : "התחברות"}
             </Link>
+          )}
+          {ready && user?.verified && user.admin && (
+            <NavLink to="/admin" onClick={() => setOpen(false)}>
+              ניהול
+            </NavLink>
           )}
           <a
             className="button primary small"

@@ -38,6 +38,11 @@ test("student is blocked from admin and locked until demo purchase, then can res
   await expect(page).toHaveURL(/\/login$/);
   await page.getByRole("button", { name: "כניסה כתלמיד" }).click();
   await expect(
+    page
+      .getByRole("navigation", { name: "ניווט ראשי" })
+      .getByRole("link", { name: "ניהול", exact: true }),
+  ).toHaveCount(0);
+  await expect(
     page.getByRole("heading", { name: "השיעורים נעולים" }),
   ).toBeVisible();
   await page.goto("/admin");
@@ -59,6 +64,12 @@ test("student is blocked from admin and locked until demo purchase, then can res
 test("demo admin can edit course settings", async ({ page }) => {
   await page.goto("/login");
   await page.getByRole("button", { name: "כניסה כמנהל" }).click();
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "ניווט ראשי" })
+    .getByRole("link", { name: "ניהול", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/admin$/);
   await page.getByRole("link", { name: "קורסים", exact: true }).click();
   await page.getByRole("spinbutton", { name: "מחיר בשקלים" }).fill("120");
   await page.getByRole("button", { name: "שמירה", exact: true }).click();
@@ -88,6 +99,15 @@ test("account is visible on mobile and can be switched without opening navigatio
   await expect(
     page.getByRole("link", { name: /admin@example\.test/ }),
   ).toBeVisible();
+  await page.goto("/");
+  const menu = page.getByRole("button", { name: "פתיחת תפריט" });
+  await menu.click();
+  await page
+    .getByRole("navigation", { name: "ניווט ראשי" })
+    .getByRole("link", { name: "ניהול", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
