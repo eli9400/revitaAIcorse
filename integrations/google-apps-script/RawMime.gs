@@ -1,5 +1,5 @@
-// Raw MIME is a body fallback. Its headers are never used as authentication evidence.
-function rawMessageBodies(fetchRaw, sizeEstimate, diagnostics) {
+// Decode a RAW fallback or the same message bytes already verified by DKIM.
+function rawMessageBodies(fetchRaw, sizeEstimate, diagnostics, strict = false) {
  const limit = 262500;
  const bodies = {plain:'',html:''};
  const fail = code => { diagnostics.fallbackCode = code; return bodies; };
@@ -17,7 +17,7 @@ function rawMessageBodies(fetchRaw, sizeEstimate, diagnostics) {
   const bytes = Utilities.base64DecodeWebSafe(padded(raw));
   if (bytes.length > limit) return fail('RAW_SIZE_UNSAFE');
   const wire = Utilities.newBlob(bytes).getDataAsString('ISO-8859-1');
-  let parts=0, unsupported=false;
+  let parts=0, textParts=0, unsupported=false;
   function visit(entity,depth) {
    if (++parts>100 || depth>12) throw new Error();
    const split=/\r?\n\r?\n/.exec(entity);
@@ -28,10 +28,14 @@ function rawMessageBodies(fetchRaw, sizeEstimate, diagnostics) {
     if (found.length>1) throw new Error();
     return found[0]?.slice(name.length+1).trim() || '';
    };
+   if(strict&&fields.some(line=>!/^([!-9;-~]+):[^\r\n]*$/.test(line)))throw new Error();
    const type=header('content-type') || 'text/plain';
+   const mimeVersion=header('mime-version');
+   if(strict&&mimeVersion&&mimeVersion!=='1.0')throw new Error();
    const disposition=header('content-disposition');
    if ((disposition && !/^inline\s*(?:;|$)/i.test(disposition)) ||
        /;\s*(?:name|filename)\s*[*=]/i.test(type+';'+disposition)) return;
+   if(strict&&['boundary','charset'].some(name=>type.split(';').slice(1).filter(value=>value.trim().split('=')[0].trim().toLowerCase()===name).length>1))throw new Error();
    const media=type.split(';')[0].trim().toLowerCase();
    const content=entity.slice(split.index+split[0].length);
    const encoding=header('content-transfer-encoding').toLowerCase();
@@ -55,6 +59,7 @@ function rawMessageBodies(fetchRaw, sizeEstimate, diagnostics) {
    }
    const key=media==='text/plain'?'plain':media==='text/html'?'html':null;
    if (!key) return;
+   if (strict&&++textParts>1) throw new Error();
    const charset=/;\s*charset\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(type);
    const codec=(charset?.[1] || charset?.[2] || 'UTF-8').toLowerCase();
    if(!['utf-8','utf8','us-ascii','iso-8859-8','windows-1255','iso-8859-1'].includes(codec)) {unsupported=true;return;}

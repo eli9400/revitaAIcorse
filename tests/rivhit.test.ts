@@ -803,3 +803,43 @@ test("regular credit is a payment method and neither email status nor claimed DK
   expect(result.unaligned.eligibleCoverageClaims).toBe(0);
   expect(JSON.stringify(result.coverage)).not.toContain("synthetic");
 });
+
+test("a verified raw body cannot use an ambiguous multipart representation", async () => {
+  const fixture = [
+    "Content-Type: multipart/alternative; boundary=x",
+    "MIME-Version: 1.0",
+    "",
+    "--x",
+    "Content-Type: text/plain",
+    "",
+    "first synthetic body",
+    "--x",
+    "Content-Type: text/html",
+    "",
+    "<p>different synthetic body</p>",
+    "--x--",
+    "",
+  ].join("\r\n");
+  const context = createContext({
+    raw: Buffer.from(fixture).toString("base64url"),
+    Utilities: {
+      base64DecodeWebSafe: (value: string) => Buffer.from(value, "base64url"),
+      newBlob: (value: Buffer) => ({
+        getDataAsString: (encoding: string) =>
+          Buffer.from(value).toString(
+            encoding === "ISO-8859-1" ? "latin1" : "utf8",
+          ),
+      }),
+    },
+  });
+  runInContext(
+    await readFile("integrations/google-apps-script/RawMime.gs", "utf8"),
+    context,
+  );
+  const result = runInContext(
+    "const d={};const bodies=rawMessageBodies(()=>({raw}),400,d,true);({bodies,d});",
+    context,
+  );
+  expect(result.bodies).toEqual({ plain: "", html: "" });
+  expect(result.d.fallbackCode).toBe("RAW_MIME_INVALID");
+});

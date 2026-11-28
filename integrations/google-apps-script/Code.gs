@@ -44,16 +44,31 @@ function scanRivhit(forceDryRun){
      report.stage="authentication";
      report.authentication={};
      const verified=gmailAuthentic(headers,report.authentication);
-     if(verified)counters.authenticatedSource++;
+
      if(isDryRun) report.authentication.dkimCoverage=gmailDkimCoverage(headers);
+     let raw;
+     if(isDryRun&&config.url&&config.secret&&Number.isSafeInteger(meta.sizeEstimate)&&meta.sizeEstimate>0&&meta.sizeEstimate<=262500){
+      try {raw=gmailRestMessage(record.id,{format:"raw"},deadline);}
+      catch {report.authentication.dkim={verified:false,code:"DKIM_RAW_READ_FAILED"};}
+      if(raw)report.authentication.dkim=verifyRivhitRaw(config,raw.raw);
+     }
+     const dkimVerified=report.authentication.dkim?.verified===true;
+     if(verified||dkimVerified)counters.authenticatedSource++;
      report.stage="mime";
-     report.mime={};
-     let bodies=messageBodies(meta.payload,report.mime,id=>gmailRestAttachment(record.id,id,deadline));
-     report.mime.transport="gmail-rest";
-     report.mime.method="gmail-api-full";
-     if(!bodies.html&&!bodies.plain){
-      bodies=rawMessageBodies(()=>gmailRestMessage(record.id,{format:"raw"},deadline),meta.sizeEstimate,report.mime);
-      if(report.mime.fallbackDecoded)report.mime.method="gmail-api-raw";
+     report.mime={transport:"gmail-rest"};
+     let bodies;
+     if(dkimVerified){
+      bodies=rawMessageBodies(()=>raw,meta.sizeEstimate,report.mime,true);
+      report.mime.method="gmail-api-dkim-verified-raw";
+      report.mime.complete=report.mime.fallbackDecoded===true;
+      if(!report.mime.complete){counters.review++;continue;}
+     }else{
+      bodies=messageBodies(meta.payload,report.mime,id=>gmailRestAttachment(record.id,id,deadline));
+      report.mime.method="gmail-api-full";
+      if(!bodies.html&&!bodies.plain){
+       bodies=rawMessageBodies(()=>raw||gmailRestMessage(record.id,{format:"raw"},deadline),meta.sizeEstimate,report.mime);
+       if(report.mime.fallbackDecoded)report.mime.method="gmail-api-raw";
+      }
      }
      report.mime.bodyDecoded=!!(bodies.html||bodies.plain);
      report.mime.plainLength=bodies.plain.length;
